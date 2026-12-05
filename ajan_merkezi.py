@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 31
+SURUM = 32
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -1175,6 +1175,15 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
         if p.path in ("/sonuclar", "/sonuclar.html"):
             import arayuz
             return self.gonder(200, getattr(arayuz, "SONUCLAR", "<h1>Sayfa yok</h1>").encode("utf-8"), "text/html; charset=utf-8")
+        if p.path == "/api/disa_aktar":
+            tur = urllib.parse.parse_qs(p.query).get("tur", ["musteri"])[0]
+            veri_csv = disa_aktar_csv(tur)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="TITANTEK_%s_%s.csv"' % (tur, time.strftime("%Y%m%d")))
+            self.end_headers()
+            self.wfile.write(veri_csv)
+            return
         if p.path == "/api/kurumsal":
             with durum_kilit:
                 return self.gonder(200, kurumsal[:800])
@@ -1269,6 +1278,8 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                 for f in kurumsal:
                     if f["id"] == veri.get("id"):
                         f["durum"] = veri.get("durum", "yeni")
+                        f["durum_t"] = time.time()
+                        f.pop("hatirlatildi", None)
                 yaz_json(KURUMSAL_F, kurumsal)
         elif self.path == "/api/sohbet":
             try:
@@ -1845,6 +1856,60 @@ def sohbet_cevap(gecmis):
     return c.get("message", {}).get("content", "")
 
 
+# ===================== SABAH OZETI + TAKIP HATIRLATICI =====================
+def gunluk_isler():
+    son_ozet = ""
+    while True:
+        time.sleep(60)
+        try:
+            bugun = time.strftime("%Y-%m-%d")
+            if time.strftime("%H:%M") >= "09:00" and son_ozet != bugun and AYAR.get("sabah_ozeti", True):
+                son_ozet = bugun
+                with durum_kilit:
+                    kur = sorted([f for f in kurumsal if f.get("durum") == "yeni" and (f.get("tel") or f.get("mail"))],
+                                 key=lambda f: ((f["sinyal"] == "Doğrudan talep"), f.get("ankara", False), f.get("t", 0)), reverse=True)[:5]
+                    mus = sorted([x for x in bulunanlar if not x.get("yoksay") and not x.get("okundu")],
+                                 key=lambda x: (x.get("zeka") or {}).get("puan", 0), reverse=True)[:5]
+                satir = ["🏢 %s — %s %s" % (f["firma"], f["hizmet"].split(" —")[0][:40], (f.get("tel") or [""])[0]) for f in kur]
+                satir += ["👤 %s %s" % (x.get("baslik", "")[:60], (x.get("telefon") or [""])[0]) for x in mus]
+                metin = "\n".join(satir) if satir else "Bugün için yeni kayıt yok, ajanlar taramaya devam ediyor."
+                telefona_gonder("Günaydın! Bugün aranacaklar (%d)" % len(satir), metin, "")
+                olay("SISTEM", "bilgi", "☀ Sabah özeti telefona gönderildi (%d kayıt)" % len(satir))
+            with durum_kilit:
+                hatir = [f for f in kurumsal if f.get("durum") == "teklif" and not f.get("hatirlatildi")
+                         and time.time() - f.get("durum_t", f.get("t", time.time())) > 3 * 86400]
+                for f in hatir:
+                    f["hatirlatildi"] = True
+                if hatir:
+                    yaz_json(KURUMSAL_F, kurumsal)
+            for f in hatir:
+                olay("SISTEM", "bulundu", "⏰ TAKİP: %s firmasına 3 gün önce teklif verildi, aramanın zamanı" % f["firma"])
+                telefona_gonder("Takip zamanı: " + f["firma"], "3 gün önce teklif verdin. Bir arayıp sor.\n" + ", ".join(f.get("tel") or []), f.get("web") or "")
+        except Exception as e:
+            olay("SISTEM", "hata", "Günlük işler: %s" % str(e)[:60])
+
+
+def disa_aktar_csv(tur):
+    import csv, io
+    b = io.StringIO()
+    w = csv.writer(b, delimiter=";")
+    with durum_kilit:
+        if tur == "kurumsal":
+            w.writerow(["Firma", "Sinyal", "Önerilen hizmet", "Telefon", "E-posta", "Web", "Ankara", "Durum", "Bulundu", "Kaynak"])
+            for f in kurumsal:
+                w.writerow([f["firma"], f["sinyal"], " · ".join(f.get("hizmetler") or [f["hizmet"]]), ", ".join(f.get("tel") or []),
+                            ", ".join(f.get("mail") or []), f.get("web", ""), "Evet" if f.get("ankara") else "", f.get("durum", ""), f.get("bulundu", ""), f.get("link", "")])
+        else:
+            w.writerow(["İlan", "Kişi", "Telefon", "E-posta", "Profil", "Puan", "Branş", "Ankara", "Kaynak", "Bulundu", "Link"])
+            for x in bulunanlar:
+                if x.get("yoksay"):
+                    continue
+                z = x.get("zeka") or {}
+                w.writerow([x.get("baslik", ""), x.get("firma", ""), ", ".join(x.get("telefon") or []), ", ".join(x.get("eposta") or []),
+                            x.get("profil", ""), z.get("puan", ""), z.get("brans", ""), "Evet" if x.get("ankara") else "", x.get("kaynak", ""), x.get("bulundu", ""), x.get("link", "")])
+    return ("\ufeff" + b.getvalue()).encode("utf-8")
+
+
 def hizli_guncelleme():
     time.sleep(15)
     klasor = os.path.join(BASE, "guncel")
@@ -2036,6 +2101,7 @@ def eski_kayitlari_temizle():
 def main():
     threading.Thread(target=uzak_erisim_dongu, daemon=True).start()
     threading.Thread(target=kurumsal_iletisim_dongu, daemon=True).start()
+    threading.Thread(target=gunluk_isler, daemon=True).start()
     with durum_kilit:
         ajan_sinyal = {a["sinyal"]: a for a in KURUMSAL_AJANLAR}
         once = len(kurumsal)
