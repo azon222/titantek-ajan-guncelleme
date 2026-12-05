@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 21
+SURUM = 22
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -408,9 +408,22 @@ def tr_kucuk(metin):
     return (metin or "").replace("İ", "i").replace("I", "ı").lower()
 
 
+# Is arayan USTA / kendini tanitan hizmet veren (rakip) - musteri degil
+USTA_RE = re.compile(r"(\biş[iı]? (arıyorum|arıyoruz|bakıyorum|bakıyoruz)|\biş(ler)?inizi|\d+\s*(yıllık|senelik)\s*(usta|ustay|elektrik|tecrübe|deneyim)|"
+                     r"ustayım|elektrikçiyim|teknisyenim|teknikerim|mühendisim|ustasıyım|tecrübeliyim|deneyimliyim|müsaitim|boştayım|"
+                     r"götürü|yevmiye|yövmiye|yomiye|günlük haftalık|haftalık|çalışırım|iş verin|iş verebilecek|işiniz varsa|"
+                     r"işi olan|iş olursa|ekibimle|ekip olarak|ekibimizle|bize ulaşın|bizi arayın|arayabilirsiniz|ulaşabilirsiniz|"
+                     r"hizmet vermekteyim|hizmet veriyorum|yapıyorum|yapmaktayım|yaparım|yapılır)")
+
+
+def usta_mi(metin):
+    m = USTA_RE.search(tr_kucuk(metin))
+    return m.group(0) if m else ""
+
+
 def hizmet_talebi_mi(metin):
     m = tr_kucuk(metin)
-    if any(k in m for k in RED_KELIME):
+    if any(k in m for k in RED_KELIME) or usta_mi(m):
         return False
     return any(rx.search(m) for rx in HIZMET_RE)
 
@@ -457,6 +470,9 @@ def karar_ver(metin):
     sn = satici_neden(m)
     if sn:
         return False, sn
+    us = usta_mi(m)
+    if us:
+        return False, "iş arayan usta / hizmet veren (" + us + ")"
     if not any(t in m for t in TALEP_KELIME):
         return False, "talep cümlesi yok (arıyorum/lazım/yaptırmak...)"
     if not hizmet_talebi_mi(m):
