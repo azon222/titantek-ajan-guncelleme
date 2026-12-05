@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 12
+SURUM = 13
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -612,7 +612,7 @@ class H(BaseHTTPRequestHandler):
                 yeni = [o for o in olaylar if o["t"] > son]
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
-                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
                                          "ayar": AYAR})
         if p.path == "/api/katil_sirasi":
             return self.gonder(200, siradaki_grup() or {})
