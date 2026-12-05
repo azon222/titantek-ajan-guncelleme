@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 18
+SURUM = 19
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -384,8 +384,8 @@ def taze_mi(s):
 SATICI_KELIME = ["satılık", "satıyorum", "satışta", "satış", "toptan", "perakende", "stokta", "stoklarla", "stok sınırlı",
                  "kampanya", "indirim", "fırsat", "uygun fiyat", "uygun fiyatlı", "kargo", "ücretsiz kargo", "sıfır ürün",
                  "ikinci el", "2. el", "bayilik", "distribütör", "hizmetinizdeyiz", "hizmet veriyoruz", "hizmet vermekteyiz",
-                 "firmamız", "ekibimiz", "yapılır", "yapılmaktadır", "montajı yapılır", "garantili", "garanti",
-                 "dm atın", "dm'den", "bilgi için", "detaylı bilgi", "sipariş", "adet", "takip et", "www.", ".com"]
+                 "firmamız", "ekibimiz", "yapılır", "yapılmaktadır", "montajı yapılır", "garantili",
+                 "dm atın", "dm'den", "bilgi için", "detaylı bilgi için", "www."]
 FIYAT_RE = re.compile(r"\d[\d.,]*\s*(?:tl|₺|lira|try)\b|(?:tl|₺)\s*\d", re.I)
 
 
@@ -416,8 +416,60 @@ def hizmet_talebi_mi(metin):
 
 
 def satici_mi(metin):
+    return bool(satici_neden(metin))
+
+
+def satici_neden(metin):
     m = tr_kucuk(metin)
-    return bool(FIYAT_RE.search(m)) or sum(1 for k in SATICI_KELIME if k in m) >= 1
+    f = FIYAT_RE.search(m)
+    if f:
+        return "fiyat var (" + f.group(0) + ")"
+    for k in SATICI_KELIME:
+        if k in m:
+            return "satıcı ifadesi (" + k + ")"
+    return ""
+
+
+# Facebook/X/WhatsApp ekranindaki dugme yazilari (ilanin parcasi degil)
+ARAYUZ_YAZI = re.compile(r"\b(takip et|takiptesin|katıl|beğen|yorum yap|paylaş|yanıtla|tümünü gör|devamını gör|daha fazla gör|"
+                         r"çeviriyi gör|sponsorlu|önerilen gönderi|yorumlar|yorum|paylaşım|görüntüleme|reels|repost|follow|like|reply)\b", re.I)
+
+
+def arayuz_temizle(metin):
+    return re.sub(r"\s+", " ", ARAYUZ_YAZI.sub(" ", metin or "")).strip()
+
+
+from collections import deque
+incelemeler = deque(maxlen=3000)
+elenme_sayac = {}
+
+
+def karar_ver(metin):
+    """(kabul, neden) - her ilanin neden kabul/elendigini aciklar."""
+    m = tr_kucuk(arayuz_temizle(metin))
+    for k in RED_KELIME:
+        if k in m:
+            return False, "konu dışı (" + k + ")"
+    for h in HARIC:
+        if h in m:
+            return False, "kurumsal/resmi (" + h + ")"
+    sn = satici_neden(m)
+    if sn:
+        return False, sn
+    if not any(t in m for t in TALEP_KELIME):
+        return False, "talep cümlesi yok (arıyorum/lazım/yaptırmak...)"
+    if not hizmet_talebi_mi(m):
+        return False, "hizmet talebi değil"
+    if not any(k in m for k in BRANS_KELIME):
+        return False, "bizim branşla ilgisi yok"
+    return True, "müşteri talebi"
+
+
+def inceleme_kaydet(kaynak, ajan_ad, baslik, link, kabul, neden):
+    incelemeler.append({"t": time.time(), "kaynak": kaynak, "ajan": ajan_ad, "baslik": (baslik or "")[:220],
+                        "link": link or "", "kabul": kabul, "neden": neden})
+    anahtar = neden.split(" (")[0]
+    elenme_sayac[anahtar] = elenme_sayac.get(anahtar, 0) + 1
 
 
 def ankara_mi(metin):
@@ -428,9 +480,9 @@ def ankara_mi(metin):
 
 def puanla(sonuc):
     metin = tr_kucuk(sonuc["baslik"] + " " + sonuc["ozet"] + " " + sonuc.get("link", ""))
-    if any(h in metin for h in HARIC) or satici_mi(metin):
-        return -1
-    if not any(t in metin for t in TALEP_KELIME) or not hizmet_talebi_mi(metin):
+    kabul, neden = karar_ver(metin)
+    sonuc["_neden"] = neden
+    if not kabul:
         return -1
     p = 0
     for b in AYAR["bolge"]:
@@ -542,12 +594,12 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
     """Tarayici eklentisinden gelen paylasim/mesaj. Sadece talep + iletisim varsa kaydedilir."""
     kaynak = kaynak.upper()
     ajan = {"id": kaynak, "ad": DIS_AJAN.get(kaynak, kaynak)}
-    duz = re.sub(r"\s+", " ", metin or "").strip()
+    duz = arayuz_temizle(re.sub(r"\s+", " ", metin or "").strip())
     kucuk = tr_kucuk(duz)
     istatistik["incelenen"] += 1
-    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC) or satici_mi(kucuk) or not hizmet_talebi_mi(kucuk):
-        return False
-    if not any(k in kucuk for k in BRANS_KELIME):
+    kabul, neden = karar_ver(duz)
+    if not kabul:
+        inceleme_kaydet(DIS_AJAN.get(kaynak, kaynak), grup or "", duz[:220], link, False, neden)
         return False
     tel, mail = iletisim_cikar(duz)
     kim = (yazar or "").strip()
@@ -560,7 +612,9 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
         tel = tel or t
         kim = ""
     if not tel and not mail and not (kim and (kaynak == "WHATSAPP" or profil)):
+        inceleme_kaydet(DIS_AJAN.get(kaynak, kaynak), grup or "", duz[:220], link, False, "iletişim bilgisi yok")
         return False
+    inceleme_kaydet(DIS_AJAN.get(kaynak, kaynak), grup or "", duz[:220], link, True, "MÜŞTERİ ✔")
     anahtar = hashlib.md5((kaynak + duz[:200]).encode()).hexdigest()
     with durum_kilit:
         if any(x["id"] == anahtar for x in bulunanlar):
@@ -715,11 +769,19 @@ def ajan_dongu(ajan, gecikme):
                     uygun = 0
                     for s in sonuclar[:15]:
                         if not taze_mi(s):
+                            inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], False, "eski tarihli")
                             continue
                         p = puanla(s)
-                        if p >= 3 and kaydet_bulunan(ajan, s, p):
+                        if p < 0:
+                            inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], False, s.get("_neden", "elendi"))
+                        elif p < 3:
+                            inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], False, "puan düşük")
+                        elif kaydet_bulunan(ajan, s, p):
+                            inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], True, "MÜŞTERİ ✔")
                             ajan_durum[ajan["id"]]["bulunan"] += 1
                             uygun += 1
+                        else:
+                            inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], False, "iletişim bilgisi yok / daha önce görüldü")
                     if sonuclar:
                         olay(ajan["id"], "tur", "   ↳ %d sonuç incelendi → %s" % (len(sonuclar[:15]),
                              ("%d MÜŞTERİ bulundu" % uygun) if uygun else "müşteri talebi yok (reklam/haber/eski ilan)"))
@@ -760,6 +822,11 @@ class H(BaseHTTPRequestHandler):
                                          "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
             return self.gonder(200, siradaki_grup() or {})
+        if p.path == "/api/incelemeler":
+            return self.gonder(200, {"liste": list(incelemeler)[-1500:][::-1], "sayac": elenme_sayac})
+        if p.path in ("/sonuclar", "/sonuclar.html"):
+            import arayuz
+            return self.gonder(200, getattr(arayuz, "SONUCLAR", "<h1>Sayfa yok</h1>").encode("utf-8"), "text/html; charset=utf-8")
         if p.path == "/api/gruplar":
             with durum_kilit:
                 return self.gonder(200, gruplar)
@@ -1314,7 +1381,7 @@ def eski_kayitlari_temizle():
         kalan = []
         for x in bulunanlar:
             metin = tr_kucuk(x.get("baslik", "") + " " + x.get("ozet", ""))
-            if satici_mi(metin) or not any(t in metin for t in TALEP_KELIME) or any(h in metin for h in HARIC) or not hizmet_talebi_mi(metin):
+            if not karar_ver(metin)[0]:
                 continue
             kalan.append(x)
         bulunanlar[:] = kalan
