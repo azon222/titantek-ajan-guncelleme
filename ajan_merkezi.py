@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 7
+SURUM = 9
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -21,7 +21,7 @@ VARSAYILAN_AYAR = {
     "sadece_son_gun": 1,
     "ses": True,
     "otomatik_katil": True,
-    "gunluk_katilma_limiti": 3,
+    "gunluk_katilma_limiti": 6,
 }
 
 # BIREYSEL MUSTERI (sahis) ilanlari - sadece BUGUN, sadece ILETISIM BILGISI OLANLAR.
@@ -231,6 +231,7 @@ def kaynak_google_haber(q):
 
 
 _bing_kilit = threading.Lock()
+_yerel = threading.local()
 _bing_son = [0.0]
 
 
@@ -240,6 +241,9 @@ def kaynak_bing(q):
         if bekle > 0:
             time.sleep(bekle)
         _bing_son[0] = time.time()
+    aid = getattr(_yerel, "ajan", None)
+    if aid and aid in ajan_durum:
+        ajan_durum[aid]["durum"] = "TARIYOR"
     url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR["sadece_son_gun"])))})
     out = []
     for it in ET.fromstring(http_get(url)).iter("item"):
@@ -510,7 +514,8 @@ def grup_bulucu():
                 if not calisiyor["aktif"]:
                     time.sleep(5)
                     continue
-                ajan_durum["GRUP"].update(durum="TARIYOR", sorgu=q, kaynak=kad)
+                _yerel.ajan = "GRUP"
+                ajan_durum["GRUP"].update(durum="SIRADA", sorgu=q, kaynak=kad)
                 olay("GRUP", "tarama", "%s → %s" % (kad, q))
                 try:
                     for s in kfn(q)[:15]:
@@ -550,7 +555,8 @@ def ajan_dongu(ajan, gecikme):
                 for kad, kfn in KAYNAKLAR:
                     if not calisiyor["aktif"]:
                         break
-                    ajan_durum[ajan["id"]].update(durum="TARIYOR", sorgu=q, kaynak=kad)
+                    _yerel.ajan = ajan["id"]
+                    ajan_durum[ajan["id"]].update(durum="SIRADA", sorgu=q, kaynak=kad)
                     olay(ajan["id"], "tarama", "%s → %s" % (kad, q))
                     try:
                         sonuclar = kfn(q)
@@ -566,7 +572,7 @@ def ajan_dongu(ajan, gecikme):
                         p = puanla(s)
                         if p >= 3 and kaydet_bulunan(ajan, s, p):
                             ajan_durum[ajan["id"]]["bulunan"] += 1
-                    ajan_durum[ajan["id"]]["durum"] = "ANALİZ"
+                    ajan_durum[ajan["id"]]["durum"] = "SIRADA"
                     time.sleep(random.uniform(3, 8))
         ajan_durum[ajan["id"]].update(durum="DİNLENİYOR", sorgu="Sonraki tur: %d dk" % AYAR["tarama_araligi_dakika"])
         olay(ajan["id"], "tur", "Tur tamamlandı")
@@ -732,6 +738,8 @@ def gozcu_tarayici():
                 ajan_durum[k].update(durum="TARIYOR", sorgu=veri.get("grup", "") or "Sayfa izleniyor", kaynak="Tarayıcı")
                 ajan_durum[k]["sayac"] += int(veri.get("adet", 0) or 0)
                 son_sinyal[k] = time.time()
+        elif yol == "grup_link":
+            grup_ekle(veri.get("tur", "Facebook"), veri.get("link", ""), veri.get("ad", "") or veri.get("link", ""))
         elif yol == "ben_katilma_sekmesi_miyim":
             g = katil_sayfalari.get(id(sayfa))
             return json.dumps(g[1]) if g else ""
@@ -768,7 +776,7 @@ def gozcu_tarayici():
     ctx.expose_binding("titantekGonder", mesaj)
     if os.environ.get("TT_TEST_HTML"):  # yalnizca gelistirme testi
         ctx.route("https://web.whatsapp.com/**", lambda r: r.fulfill(body=open(os.environ["TT_TEST_HTML"], encoding="utf-8").read(), content_type="text/html"))
-        ctx.route("https://www.facebook.com/**", lambda r: r.fulfill(body="<html><body>fb</body></html>", content_type="text/html"))
+        ctx.route("https://www.facebook.com/**", lambda r: r.fulfill(body=open(os.environ.get("TT_TEST_FB", os.environ["TT_TEST_HTML"]), encoding="utf-8").read(), content_type="text/html; charset=utf-8"))
     ctx.add_init_script(arayuz.GOZCU_JS)
     sayfalar = ctx.pages
     wa = sayfalar[0] if sayfalar else ctx.new_page()
@@ -781,6 +789,11 @@ def gozcu_tarayici():
     wa.bring_to_front()
     olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)")
     fb_kaydir = 0
+    GRUP_ARA = ["otomasyon", "PLC", "SCADA", "elektrik otomasyon", "epoksi zemin", "zemin kaplama", "elektrikçiler",
+                "fabrika", "sanayiciler", "OSB", "insan kaynakları", "akıllı ev", "güneş enerjisi GES", "yazılım",
+                "Ankara esnaf", "Kahramankazan", "Ankara usta", "inşaat şantiye", "mobilya atölyesi", "tekstil",
+                "makine imalatı", "elektrik elektronik", "kamera güvenlik", "Ankara iş ilanları"]
+    sonraki_grup_arama = [time.time() + (5 if os.environ.get("TT_TEST_HTML") else 90)]
     while True:
         try:
             wa.wait_for_timeout(5000)
@@ -802,9 +815,26 @@ def gozcu_tarayici():
                     fb.mouse.wheel(0, 900)
             except Exception:
                 pass
+        # Facebook'ta grup ara (sonuclari gozcu toplar) - 15 dakikada bir
+        if time.time() >= sonraki_grup_arama[0]:
+            sonraki_grup_arama[0] = time.time() + 15 * 60
+            konu = random.choice(GRUP_ARA)
+            try:
+                ara = ctx.new_page()
+                ara.goto("https://www.facebook.com/search/groups/?q=" + urllib.parse.quote(konu), wait_until="domcontentloaded")
+                ajan_durum["GRUP"].update(durum="TARIYOR", sorgu="Facebook grup arama: " + konu, kaynak="Facebook")
+                olay("GRUP", "tarama", "Facebook'ta grup aranıyor: " + konu)
+                for _ in range(4):
+                    ara.wait_for_timeout(3000)
+                    ara.mouse.wheel(0, 1500)
+                ara.wait_for_timeout(4000)
+                ara.close()
+                wa.bring_to_front()
+            except Exception:
+                pass
         # Gruba katilma (gunluk limitli)
         if time.time() >= sonraki_katilma[0]:
-            sonraki_katilma[0] = time.time() + random.uniform(40, 80) * 60
+            sonraki_katilma[0] = time.time() + random.uniform(15, 30) * 60
             g = siradaki_grup()
             if g:
                 url = g["link"]
