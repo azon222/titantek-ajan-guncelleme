@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 15
+SURUM = 16
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -663,6 +663,9 @@ class H(BaseHTTPRequestHandler):
         if p.path == "/api/bulunanlar":
             with durum_kilit:
                 return self.gonder(200, bulunanlar[:500])
+        if p.path in ("/terminal", "/terminal.html"):
+            import arayuz
+            return self.gonder(200, getattr(arayuz, "TERMINAL", "<h1>Terminal yok</h1>").encode("utf-8"), "text/html; charset=utf-8")
         dosya = "index.html" if p.path in ("/", "", "/index.html") else os.path.basename(p.path)
         if dosya == "index.html":
             # Arayuz programin ICINDE gomulu (exe'de klasor aramaya gerek yok)
