@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 3
+SURUM = 4
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -147,10 +147,12 @@ AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": kp, "sorgular": sq} for i
 # Musteri TALEBI oldugunu gosteren (1. agiz) ifadeler - en az biri sart
 TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Denizli", "Gaziantep", "Kahramanmaraş", "Kocaeli", "Ankara"]
 
-TALEP_KELIME = ["arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "kurdurmak istiyorum", "taktırmak", "çektirmek",
-                "tavsiye eder", "önerebilir", "bilen var mı", "kim yapar", "yardım", "acil", "ihtiyacım", "fiyat alabilir",
-                "teklif istiyorum", "bakar mısınız", "ulaşabilir", "arayabilir", "usta lazım", "değiştirmek istiyorum"]
-BRANS_KELIME = ["pres", "enjeksiyon", "ekstruder", "dolum", "paketleme", "ambalaj", "etiketleme", "boyahane", "ram makinesi",
+TALEP_KELIME = ["arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "yaptırmak istiyoruz", "kurdurmak istiyorum",
+                "taktırmak istiyorum", "çektirmek istiyorum", "tavsiye eder", "önerebilir", "önerir misiniz", "bilen var mı",
+                "bilen varmı", "kim yapar", "kim yapıyor", "ihtiyacım var", "ihtiyacımız var", "teklif istiyorum",
+                "fiyat alabilir miyim", "değiştirmek istiyorum", "usta lazım", "yapan var mı", "yapan varmı",
+                "yardımcı olabilecek", "nereden yaptırabilirim", "kime yaptırabilirim", "önerisi olan"]
+BRANS_KELIME = ["personel takip", "mesai", "takip sistemi", "kartlı geçiş", "makine", "pres", "enjeksiyon", "ekstruder", "dolum", "paketleme", "ambalaj", "etiketleme", "boyahane", "ram makinesi",
                 "sağım", "yem", "dozaj", "karıştırıcı", "puantaj", "giriş çıkış", "parmak izi", "otopark", "garaj", "showroom",
                 "perdah", "erp", "muhasebe", "barkod", "crm", "chatbot", "termostat", "inverter", "güneş paneli", "wincc", "tia portal", "oee", "uzaktan izleme", "tank seviye", "pompa", "arıtma", "duruş", "üretim takip",
                 "sayaç", "sıcaklık takip", "analizör", "modbus", "profinet", "konveyör", "makine", "cnc", "hmi", "scada", "röle", "tartım", "kantar", "yazılım", "program", "uygulama",
@@ -278,6 +280,20 @@ def taze_mi(s):
         return True
 
 
+# SATICI / REKLAM ilanlari (biz musteri ariyoruz, satici degil)
+SATICI_KELIME = ["satılık", "satıyorum", "satışta", "satış", "toptan", "perakende", "stokta", "stoklarla", "stok sınırlı",
+                 "kampanya", "indirim", "fırsat", "uygun fiyat", "uygun fiyatlı", "kargo", "ücretsiz kargo", "sıfır ürün",
+                 "ikinci el", "2. el", "bayilik", "distribütör", "hizmetinizdeyiz", "hizmet veriyoruz", "hizmet vermekteyiz",
+                 "firmamız", "ekibimiz", "yapılır", "yapılmaktadır", "montajı yapılır", "garantili", "garanti",
+                 "dm atın", "dm'den", "bilgi için", "detaylı bilgi", "sipariş", "adet", "takip et", "www.", ".com"]
+FIYAT_RE = re.compile(r"\d[\d.,]*\s*(?:tl|₺|lira|try)\b|(?:tl|₺)\s*\d", re.I)
+
+
+def satici_mi(metin):
+    m = metin.lower()
+    return bool(FIYAT_RE.search(m)) or sum(1 for k in SATICI_KELIME if k in m) >= 1
+
+
 def ankara_mi(metin):
     m = metin.lower()
     return any(k in m for k in ["ankara", "kahramankazan", "kazan", "saray", "sincan", "etimesgut", "yenimahalle", "keçiören",
@@ -286,7 +302,7 @@ def ankara_mi(metin):
 
 def puanla(sonuc):
     metin = (sonuc["baslik"] + " " + sonuc["ozet"] + " " + sonuc.get("link", "")).lower()
-    if any(h in metin for h in HARIC):
+    if any(h in metin for h in HARIC) or satici_mi(metin):
         return -1
     if not any(t in metin for t in TALEP_KELIME):
         return -1
@@ -394,7 +410,7 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
     duz = re.sub(r"\s+", " ", metin or "").strip()
     kucuk = duz.lower()
     istatistik["incelenen"] += 1
-    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC):
+    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC) or satici_mi(kucuk):
         return False
     if not any(k in kucuk for k in BRANS_KELIME):
         return False
