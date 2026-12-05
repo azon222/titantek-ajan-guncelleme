@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 14
+SURUM = 15
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -244,6 +244,7 @@ def kaynak_bing(q):
     aid = getattr(_yerel, "ajan", None)
     if aid and aid in ajan_durum:
         ajan_durum[aid]["durum"] = "TARIYOR"
+        ajan_durum[aid]["t"] = time.time()
     url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR["sadece_son_gun"])))})
     out = []
     for it in ET.fromstring(http_get(url)).iter("item"):
@@ -612,6 +613,8 @@ def ajan_dongu(ajan, gecikme):
                     istatistik["tarama"] += 1
                     ajan_durum[ajan["id"]]["sayac"] += 1
                     istatistik["incelenen"] += len(sonuclar[:15])
+                    ajan_durum[ajan["id"]]["son"] = [x["baslik"][:80] for x in sonuclar[:3]]
+                    ajan_durum[ajan["id"]]["inc"] = ajan_durum[ajan["id"]].get("inc", 0) + len(sonuclar[:15])
                     for s in sonuclar[:15]:
                         if not taze_mi(s):
                             continue
