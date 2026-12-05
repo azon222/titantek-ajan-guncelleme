@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 11
+SURUM = 12
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -350,13 +350,17 @@ def kaydet_bulunan(ajan, s, puan):
         kayit = dict(s, id=anahtar, ajan=ajan["id"], ajan_ad=ajan["ad"], puan=puan, firma=kim, telefon=tel, eposta=mail,
                      ankara=ankara_mi(s["baslik"] + " " + s["ozet"] + " " + s.get("link", "")),
                      bulundu=time.strftime("%d.%m.%Y %H:%M"), okundu=False)
+        zeka_degerlendir(kayit)
         bulunanlar.insert(0, kayit)
         del bulunanlar[2000:]
         istatistik["bulunan"] = len(bulunanlar)
         yaz_json(BULUNAN_F, bulunanlar)
+    if kayit.get("zeka_yoksaydi"):
+        olay(ajan["id"], "bilgi", "Zekâ yoksaydı (önceki tercihlerine benziyor): " + s["baslik"][:60])
+        return True
     olay(ajan["id"], "bulundu", s["baslik"])
     olay(ajan["id"], "iletisim", json.dumps({"id": anahtar, "firma": kim, "telefon": tel, "eposta": mail, "baslik": s["baslik"],
-                                             "ozet": s["ozet"], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"]}, ensure_ascii=False))
+                                             "ozet": s["ozet"], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"], "zeka": kayit.get("zeka")}, ensure_ascii=False))
     ek = ("\nKisi: " + kim if kim else "") + ("\nTel: " + ", ".join(tel) if tel else "") + ("\nMail: " + ", ".join(mail) if mail else "")
     threading.Thread(target=telefona_gonder, daemon=True,
                      args=("[" + ajan["ad"] + "] Yeni musteri", s["baslik"] + ek, s["link"])).start()
@@ -438,14 +442,18 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
                  "kaynak": DIS_AJAN.get(kaynak, kaynak), "tarih": "", "tarih_iso": time.time(), "ajan": kaynak,
                  "ajan_ad": ajan["ad"], "puan": 9, "firma": kim, "profil": profil or "", "telefon": tel, "eposta": mail, "ankara": ankara_mi(duz + " " + (grup or "")),
                  "bulundu": time.strftime("%d.%m.%Y %H:%M"), "okundu": False}
+        zeka_degerlendir(kayit)
         bulunanlar.insert(0, kayit)
         istatistik["bulunan"] = len(bulunanlar)
         yaz_json(BULUNAN_F, bulunanlar)
+    if kayit.get("zeka_yoksaydi"):
+        olay(kaynak, "bilgi", "Zekâ yoksaydı (önceki tercihlerine benziyor): " + kayit["baslik"][:60])
+        return True
     if kaynak in ajan_durum:
         ajan_durum[kaynak]["bulunan"] += 1
     olay(kaynak, "bulundu", kayit["baslik"])
     olay(kaynak, "iletisim", json.dumps({"id": anahtar, "firma": kim, "profil": profil or "", "kanal": kaynak, "telefon": tel, "eposta": mail, "baslik": kayit["baslik"],
-                                         "ozet": duz[:400], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"]}, ensure_ascii=False))
+                                         "ozet": duz[:400], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"], "zeka": kayit.get("zeka")}, ensure_ascii=False))
     threading.Thread(target=telefona_gonder, daemon=True,
                      args=("[" + ajan["ad"] + "] Yeni musteri", duz[:250] + ("\nKisi: " + kim if kim else "") + ("\nTel: " + ", ".join(tel) if tel else "") + ("\nProfil: " + profil if profil else ""), link or "https://web.whatsapp.com")).start()
     return True
@@ -671,6 +679,7 @@ class H(BaseHTTPRequestHandler):
                     if x["id"] == veri.get("id"):
                         x["yoksay"] = bool(veri.get("deger", True))
                         x["okundu"] = True
+                        zeka_ogren(x, kotu=x["yoksay"])
                 yaz_json(BULUNAN_F, bulunanlar)
         elif self.path == "/api/sil":
             with durum_kilit:
@@ -793,7 +802,19 @@ def gozcu_tarayici():
                 "fabrika", "sanayiciler", "OSB", "insan kaynakları", "akıllı ev", "güneş enerjisi GES", "yazılım",
                 "Ankara esnaf", "Kahramankazan", "Ankara usta", "inşaat şantiye", "mobilya atölyesi", "tekstil",
                 "makine imalatı", "elektrik elektronik", "kamera güvenlik", "Ankara iş ilanları"]
-    sonraki_grup_arama = [time.time() + (5 if os.environ.get("TT_TEST_HTML") else 90)]
+    sonraki_grup_arama = [time.time() + (5 if os.environ.get("TT_TEST_HTML") else 600)]
+    # Facebook GONDERI aramasi (en yeni gonderiler): musteri taleplerini dogrudan yakalar
+    FB_TALEP_ARA = ["elektrikçi arıyorum", "acil elektrikçi lazım", "elektrik ustası arıyorum", "PLC programcı arıyorum",
+                    "otomasyon firması arıyorum", "makine otomasyonu yaptırmak", "SCADA yaptırmak istiyorum",
+                    "epoksi zemin yaptırmak istiyorum", "zemin kaplama yaptırmak istiyorum", "beton silim yaptırmak",
+                    "personel takip sistemi önerisi", "PDKS önerisi", "kartlı geçiş sistemi tavsiye", "turnike sistemi lazım",
+                    "kamera taktırmak istiyorum", "kamera sistemi kim kurar", "alarm sistemi tavsiye",
+                    "akıllı ev sistemi yaptırmak", "güneş paneli kurdurmak istiyorum", "GES kurulum tavsiye",
+                    "stok programı tavsiye", "program yazdırmak istiyorum", "yazılımcı arıyorum", "pano yaptırmak istiyorum",
+                    "jeneratör arıza usta", "kaçak akım atıyor", "sigorta atıyor elektrikçi", "fiber internet çektirmek"]
+    FB_FILTRE = "eyJyZWNlbnRfcG9zdHM6MCI6IntcIm5hbWVcIjogXCJyZWNlbnRfcG9zdHNcIiwgXCJhcmdzXCI6IFwiXCJ9In0="
+    sonraki_gonderi_arama = [time.time() + (8 if os.environ.get("TT_TEST_HTML") else 60)]
+    gonderi_sira = [0]
     while True:
         try:
             wa.wait_for_timeout(5000)
@@ -813,6 +834,26 @@ def gozcu_tarayici():
                     fb.reload(wait_until="domcontentloaded")
                 else:
                     fb.mouse.wheel(0, 900)
+            except Exception:
+                pass
+        # Facebook'ta en yeni GONDERILERDE talep ara - 4 dakikada bir, konular sirayla
+        if time.time() >= sonraki_gonderi_arama[0]:
+            sonraki_gonderi_arama[0] = time.time() + 4 * 60
+            konu = FB_TALEP_ARA[gonderi_sira[0] % len(FB_TALEP_ARA)]
+            gonderi_sira[0] += 1
+            try:
+                ara = ctx.new_page()
+                ara.goto("https://www.facebook.com/search/posts/?q=" + urllib.parse.quote(konu) + "&filters=" + FB_FILTRE,
+                         wait_until="domcontentloaded")
+                ajan_durum["FACEBOOK"].update(durum="TARIYOR", sorgu="Gönderi arama: " + konu, kaynak="Facebook")
+                son_sinyal["FACEBOOK"] = time.time()
+                olay("FACEBOOK", "tarama", "Facebook en yeni gönderiler → " + konu)
+                for _ in range(6):
+                    ara.wait_for_timeout(2500)
+                    ara.mouse.wheel(0, 1600)
+                ara.wait_for_timeout(3000)
+                ara.close()
+                wa.bring_to_front()
             except Exception:
                 pass
         # Facebook'ta grup ara (sonuclari gozcu toplar) - 15 dakikada bir
@@ -899,6 +940,106 @@ def hizli_guncelleme():
         time.sleep(120)
 
 
+# ============================ ZEKA KATMANI ============================
+# Puanlama (0-100), brans + aciliyet tanima, hazir mesaj, ve YOKSAY'lardan ogrenen Naive Bayes.
+ZEKA_BRANS = {
+    "Otomasyon/PLC": ["plc", "otomasyon", "scada", "hmi", "makine", "konveyör", "pres", "panel", "wincc", "revizyon", "cnc"],
+    "Elektrik": ["elektrik", "sigorta", "tesisat", "kaçak akım", "priz", "kablo", "pano", "şalter", "trifaze", "aydınlatma", "avize"],
+    "PDKS/Geçiş": ["pdks", "personel takip", "mesai", "puantaj", "kartlı", "turnike", "giriş çıkış", "parmak izi", "bariyer", "plaka"],
+    "Epoksi/Zemin": ["epoksi", "zemin", "silim", "perdah", "kaplama", "garaj", "otopark"],
+    "Yazılım/YZ": ["yazılım", "program", "uygulama", "web", "stok", "envanter", "erp", "crm", "yapay zeka", "chatbot", "barkod"],
+    "Güvenlik": ["kamera", "alarm", "cctv", "güvenlik"],
+    "Akıllı Ev": ["akıllı ev", "villa", "perde motoru", "termostat", "sera", "sığınak", "havalandırma"],
+    "GES/Enerji": ["güneş", "ges", "panel", "inverter", "enerji", "jeneratör"],
+    "Network": ["network", "fiber", "internet", "modem", "kabinet", "sunucu", "iot"],
+}
+ZEKA_ACIL = ["acil", "hemen", "bugün", "yarın", "çalışmıyor", "durdu", "arıza", "yandı", "patladı", "bozuldu", "atıyor", "kesildi"]
+ZEKA_BUYUK = ["fabrika", "tesis", "üretim", "hat", "atölye", "şantiye", "otel", "hastane", "okul", "site", "villa", "depo", "kişilik"]
+MODEL_F = os.path.join(BASE, "zeka_model.json")
+zeka_model = oku_json(MODEL_F, {"iyi": {}, "kotu": {}, "n_iyi": 0, "n_kotu": 0})
+
+
+def _kelimeler(metin):
+    return [w for w in re.findall(r"[a-zçğıöşü]{3,}", metin.lower()) if w not in ("bir", "için", "ile", "var", "bilen", "arkadaşlar", "merhaba", "selam")]
+
+
+def zeka_ogren(kayit, kotu):
+    sinif = "kotu" if kotu else "iyi"
+    for w in set(_kelimeler(kayit.get("baslik", "") + " " + kayit.get("ozet", ""))):
+        zeka_model[sinif][w] = zeka_model[sinif].get(w, 0) + 1
+    zeka_model["n_" + sinif] += 1
+    try:
+        yaz_json(MODEL_F, zeka_model)
+    except Exception:
+        pass
+
+
+def zeka_ret_olasiligi(metin):
+    """Yoksaylardan ogrenilen: bu kayit da yoksayilir mi? (0-1). Yeterli ornek yoksa None."""
+    ni, nk = zeka_model["n_iyi"], zeka_model["n_kotu"]
+    if nk < 5:
+        return None
+    import math
+    lo = math.log((nk + 1) / (ni + 1))
+    for w in set(_kelimeler(metin)):
+        pk = (zeka_model["kotu"].get(w, 0) + 1) / (nk + 2)
+        pi = (zeka_model["iyi"].get(w, 0) + 1) / (ni + 2)
+        lo += math.log(pk / pi)
+    lo = max(-30, min(30, lo))
+    return 1 / (1 + math.exp(-lo))
+
+
+def zeka_degerlendir(k):
+    metin = (k.get("baslik", "") + " " + k.get("ozet", "")).lower()
+    neden = []
+    puan = 30
+    brans = max(ZEKA_BRANS, key=lambda b: sum(1 for w in ZEKA_BRANS[b] if w in metin))
+    if not any(w in metin for w in ZEKA_BRANS[brans]):
+        brans = "Genel"
+    else:
+        puan += 15
+    if k.get("telefon"):
+        puan += 25; neden.append("doğrudan telefon var")
+    elif k.get("firma"):
+        puan += 15; neden.append("kişiye WhatsApp/Facebook'tan ulaşılabilir")
+    elif k.get("profil"):
+        puan += 10; neden.append("Facebook profili var")
+    if k.get("ankara"):
+        puan += 15; neden.append("Ankara (öncelikli bölge)")
+    acil = [w for w in ZEKA_ACIL if w in metin]
+    if acil:
+        puan += 15; neden.append("acil iş (" + acil[0] + ")")
+    buyuk = [w for w in ZEKA_BUYUK if w in metin]
+    if buyuk:
+        puan += 10; neden.append("büyük iş ihtimali (" + buyuk[0] + ")")
+    ret = zeka_ret_olasiligi(metin)
+    if ret is not None:
+        puan -= int((ret - 0.5) * 40)
+        if ret > 0.7:
+            neden.append("senin yoksaydıklarına benziyor")
+    puan = max(1, min(100, puan))
+    seviye = "YÜKSEK" if puan >= 75 else "ORTA" if puan >= 50 else "DÜŞÜK"
+    konu = {"Otomasyon/PLC": "otomasyon / PLC", "Elektrik": "elektrik", "PDKS/Geçiş": "personel takip (PDKS) / kartlı geçiş",
+            "Epoksi/Zemin": "epoksi zemin", "Yazılım/YZ": "yazılım", "Güvenlik": "kamera / alarm", "Akıllı Ev": "akıllı ev",
+            "GES/Enerji": "güneş enerjisi", "Network": "network / internet altyapı", "Genel": "teknik"}[brans]
+    ad = (k.get("firma") or "").split(" ")[0] if k.get("firma") and not re.search(r"\d", k.get("firma")) else ""
+    mesaj = ("Merhaba%s, %s ihtiyacınızla ilgili paylaşımınızı gördüm. TİTANTEK olarak bu alanda %s hizmet veriyoruz. "
+             "Uygunsanız kısaca detayları konuşup size net bir fiyat verebiliriz. İyi çalışmalar. — TİTANTEK, 0530 340 50 96") % (
+        " " + ad if ad else "", konu, "Ankara'da yerinde" if k.get("ankara") else "Türkiye genelinde (gerekirse uzaktan devreye alma ile)")
+    wa = ""
+    if k.get("telefon"):
+        rakam = re.sub(r"\D", "", k["telefon"][0])
+        rakam = "90" + rakam[-10:]
+        wa = "https://wa.me/%s?text=%s" % (rakam, urllib.parse.quote(mesaj))
+    k.update(zeka={"puan": puan, "seviye": seviye, "brans": brans, "acil": bool(acil), "neden": neden,
+                   "mesaj": mesaj, "wa": wa, "ret": round(ret, 2) if ret is not None else None})
+    # Ogrenilmis: cok buyuk ihtimalle yoksayacagin seyleri kendisi ikinci sayfaya atar
+    if ret is not None and ret > 0.9 and not k.get("yoksay"):
+        k["yoksay"] = True
+        k["zeka_yoksaydi"] = True
+    return k
+
+
 def eski_kayitlari_temizle():
     """Yeni filtrelere uymayan eski kayitlari (satici ilanlari vb.) listeden atar."""
     with durum_kilit:
@@ -919,6 +1060,10 @@ def eski_kayitlari_temizle():
 
 def main():
     eski_kayitlari_temizle()
+    with durum_kilit:
+        for x in bulunanlar:
+            if "zeka" not in x:
+                zeka_degerlendir(x)
     threading.Thread(target=hizli_guncelleme, daemon=True).start()
     for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM"):
         ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
