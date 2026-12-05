@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 27
+SURUM = 28
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -179,7 +179,8 @@ _KURUMSAL = [
      ['site:kariyer.net "puantaj" {b}', 'site:kariyer.net "insan kaynakları" fabrika {b}', 'site:tr.indeed.com "puantaj elemanı" {b}',
       'site:kariyer.net "personel ve idari işler" {b}']),
     ("K_GUVENLIK", "Kurumsal: Güvenlik İlanı", "#00e5ff", "İş ilanı", "Kamera, turnike, kartlı geçiş ve plaka tanıma bariyer",
-     ['site:kariyer.net "güvenlik görevlisi" fabrika {b}', 'site:tr.indeed.com "güvenlik görevlisi" {b} fabrika', 'site:kariyer.net "kamera" teknisyeni {b}']),
+     ['site:kariyer.net "güvenlik görevlisi" fabrikamızda {b}', 'site:kariyer.net "bekçi" fabrika {b}', 'site:tr.indeed.com "fabrikamızda çalışacak güvenlik" {b}',
+      'site:kariyer.net "santral" "güvenlik" üretim {b}']),
     ("K_IT", "Kurumsal: Bilgi İşlem İlanı", "#29b6f6", "İş ilanı", "Network, fiber, sunucu kabini, özel yazılım",
      ['site:kariyer.net "bilgi işlem" {b}', 'site:kariyer.net "network" uzmanı {b}', 'site:tr.indeed.com "bilgi işlem sorumlusu" {b}']),
     ("K_DEPO", "Kurumsal: Depo / Stok İlanı", "#84ffff", "İş ilanı", "Barkodlu stok/envanter ve tartımlı sayım yazılımı",
@@ -944,8 +945,40 @@ def kurumsal_eposta(f):
     return konu, govde
 
 
+IS_SITESI = ["kariyer.net", "indeed.com", "linkedin.com/jobs", "secretcv.com", "yenibiris.com", "eleman.net", "isinolsun.com", "glassdoor.com"]
+# Bizimle AYNI isi yapan firmalar (rakip / tedarikci) - musteri degil
+RAKIP_KELIME = ["güvenlik", "kamera", "cctv", "elektrik", "otomasyon", "elektronik", "enerji", "solar", "güneş", "ges ", "yazılım", "bilişim",
+                "bilgisayar", "network", "telekom", "iletişim sistem", "mühendislik", "taahhüt", "epoksi", "zemin", "pano", "aydınlatma",
+                "akıllı ev", "pdks", "turnike", "bariyer", "alarm", "teknik servis", "kablo", "led", "teknoloji"]
+SAYFA_KELIME = ["anasayfa", "ana sayfa", "home", "hakkımızda", "iletişim", "ürünler", "kategori", "haberler", "giriş", "kayıt", "sepet",
+                "kampanya", "taksit", "alışveriş", "indirim", "fiyatları", "ilanları", "ilanlar", "iş ilanı", "iş ilanları"]
+TICARET_KELIME = ["sepete ekle", "alışverişe başla", "kargo", "taksit", "fiyatları", "satın al", "kampanya", "₺", " tl"]
+
+
+def kurumsal_red(ajan, s, firma):
+    """Kurumsal sonucun neden musteri olmadigini dondurur ('' = uygun)."""
+    link, metin = s.get("link", "").lower(), tr_kucuk(s["baslik"] + " " + s.get("ozet", ""))
+    if ajan["sinyal"] == "İş ilanı" and not any(d in link for d in IS_SITESI):
+        return "iş ilanı sitesi değil"
+    if ajan["sinyal"] == "Yatırım" and not re.search(r"fabrika|tesis|yatırım|temel|üretim|kapasite|osb|açılış|inşaat", metin):
+        return "yatırım haberi değil"
+    if any(k in metin for k in TICARET_KELIME) and ajan["sinyal"] != "İş ilanı":
+        return "satış / e-ticaret sitesi"
+    fk = tr_kucuk(firma)
+    if any(k in fk for k in SAYFA_KELIME) or len(re.sub(r"\W", "", fk)) < 4:
+        return "firma adı değil (" + firma[:30] + ")"
+    for k in RAKIP_KELIME:
+        if k.strip() in fk:
+            return "rakip / aynı işi yapan firma (" + k.strip() + ")"
+    return ""
+
+
 def kurumsal_isle(ajan, s):
     firma = firma_adi_bul(s["baslik"], s.get("ozet", ""))
+    neden = kurumsal_red(ajan, s, firma or "")
+    if firma and neden:
+        inceleme_kaydet(s.get("kaynak", ""), ajan["ad"], s["baslik"], s["link"], False, neden)
+        return False
     if not firma or len(firma) < 3:
         inceleme_kaydet(s.get("kaynak", ""), ajan["ad"], s["baslik"], s["link"], False, "firma adı çıkarılamadı")
         return False
@@ -1002,7 +1035,7 @@ def ajan_dongu(ajan, gecikme):
         for sablon in ajan["sorgular"]:
             for b in tur_bolge if "{b}" in sablon else [""]:
                 q = sablon.replace("{b}", b if b != "Türkiye" else "").strip() if ajan.get("kurumsal") else sorgu_yap(sablon, b)
-                for kad, kfn in (KAYNAKLAR[:1] + kaynak_sec(1) if ajan.get("kurumsal") else kaynak_sec(2)):
+                for kad, kfn in (KAYNAKLAR[:1] if ajan.get("kurumsal") else kaynak_sec(2)):
                     if not calisiyor["aktif"]:
                         break
                     _yerel.ajan = ajan["id"]
@@ -1825,6 +1858,13 @@ def main():
     threading.Thread(target=uzak_erisim_dongu, daemon=True).start()
     threading.Thread(target=kurumsal_iletisim_dongu, daemon=True).start()
     with durum_kilit:
+        ajan_sinyal = {a["sinyal"]: a for a in KURUMSAL_AJANLAR}
+        once = len(kurumsal)
+        kurumsal[:] = [f for f in kurumsal if f.get("durum") != "yeni" or not kurumsal_red(ajan_sinyal.get(f["sinyal"], KURUMSAL_AJANLAR[0]),
+                       {"baslik": (f.get("sinyaller") or [""])[0], "link": f.get("link", ""), "ozet": ""}, f["firma"])]
+        if len(kurumsal) != once:
+            yaz_json(KURUMSAL_F, kurumsal)
+            olay("SISTEM", "bilgi", "%d uygunsuz kurumsal kayıt (rakip/satıcı/sayfa adı) temizlendi" % (once - len(kurumsal)))
         for f in kurumsal:
             if not f.get("web") and not f.get("tel") and not f.get("mail") and f.get("durum") != "yoksay":
                 _kurumsal_kuyruk.append(f["id"])
