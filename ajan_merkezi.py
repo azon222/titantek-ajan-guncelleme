@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 4
+SURUM = 5
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -826,7 +826,41 @@ TUM_AJANLAR = AJANLAR + [{"id": "GRUP", "ad": "Grup Bulucu", "renk": "#25d366"},
 son_sinyal = {}
 
 
+# ---- HIZLI GUNCELLEME: her 2 dakikada GitHub'i kontrol eder, yeni surum varsa hemen gecer ----
+GUNCEL_DEPO = "https://raw.githubusercontent.com/azon222/titantek-ajan-guncelleme/main/"
+
+
+def hizli_guncelleme():
+    time.sleep(60)
+    klasor = os.path.join(BASE, "guncel")
+    while True:
+        try:
+            uzak = json.loads(http_get(GUNCEL_DEPO + "surum.json?t=%d" % time.time(), timeout=10))
+            if int(uzak["surum"]) > SURUM:
+                olay("SISTEM", "bilgi", "Yeni sürüm %s bulundu, güncelleniyor..." % uzak["surum"])
+                veriler = {}
+                for ad in ("ajan_merkezi.py", "arayuz.py"):
+                    req = urllib.request.Request(GUNCEL_DEPO + ad + "?t=%d" % time.time(), headers={"Cache-Control": "no-cache"})
+                    with urllib.request.urlopen(req, timeout=30) as yan:
+                        veriler[ad] = yan.read()
+                    compile(veriler[ad], ad, "exec")
+                os.makedirs(klasor, exist_ok=True)
+                for ad, v in veriler.items():
+                    with open(os.path.join(klasor, ad + ".yeni"), "wb") as h:
+                        h.write(v)
+                    os.replace(os.path.join(klasor, ad + ".yeni"), os.path.join(klasor, ad))
+                with open(os.path.join(klasor, "surum.json"), "w", encoding="utf-8") as h:
+                    json.dump(uzak, h, ensure_ascii=False)
+                if getattr(sys, "frozen", False):
+                    subprocess.Popen([sys.executable, "--guncelleme-sonrasi"], cwd=BASE)
+                    os._exit(0)
+        except Exception:
+            pass
+        time.sleep(120)
+
+
 def main():
+    threading.Thread(target=hizli_guncelleme, daemon=True).start()
     for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM"):
         ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
     threading.Thread(target=grup_bulucu, daemon=True).start()
