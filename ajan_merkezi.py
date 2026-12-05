@@ -12,9 +12,12 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 23
+SURUM = 24
 
 VARSAYILAN_AYAR = {
+    "uzak_erisim": True,
+    "uzak_sifre": str(random.randint(100000, 999999)),
+    "link_kanali": "titantek-link-" + hashlib.md5((str(time.time()) + "L").encode()).hexdigest()[:10],
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
     "telefon_bildirim_kanali": "titantek-ajan-" + hashlib.md5(str(time.time()).encode()).hexdigest()[:8],
     "tarama_araligi_dakika": 10,
@@ -913,8 +916,30 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(veri)
 
+    def uzaktan_mi(self):
+        return bool(self.headers.get("Cf-Connecting-Ip") or self.headers.get("Cf-Ray"))
+
+    def yetkili_mi(self):
+        if not self.uzaktan_mi():
+            return True
+        c = self.headers.get("Cookie", "")
+        return ("tt_oturum=" + _oturum_anahtari()) in c
+
+    def giris_sayfasi(self, hata=""):
+        sayfa = """<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TITANTEK Ajan Merkezi</title><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,#2a0408,#050304 70%);
+font-family:Segoe UI,Arial;color:#eee}form{background:rgba(20,4,8,.9);border:1px solid #ff1f2d;border-radius:10px;padding:30px;width:300px;box-shadow:0 0 40px rgba(255,31,45,.3);text-align:center}
+h1{margin:0 0 6px;font-size:22px;letter-spacing:4px;background:linear-gradient(90deg,#ddd,#ff7a1a);-webkit-background-clip:text;color:transparent}
+p{color:#a88;font-size:12px;margin:0 0 18px;letter-spacing:2px}input{width:100%;box-sizing:border-box;padding:12px;border-radius:6px;border:1px solid #4a1016;background:#000;color:#fff;font-size:18px;text-align:center;letter-spacing:6px}
+button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;background:#ff1f2d;color:#000;font-weight:900;letter-spacing:2px;cursor:pointer}.h{color:#ff6b6b;font-size:12px;margin-top:10px}</style></head>
+<body><form method="post" action="/giris"><h1>TİTANTEK</h1><p>AJAN MERKEZİ · UZAKTAN ERİŞİM</p><input name="sifre" type="password" inputmode="numeric" placeholder="ŞİFRE" autofocus>
+<button>GİRİŞ</button><div class="h">{HATA}</div></form></body></html>""".replace("{HATA}", hata)
+        self.gonder(200, sayfa.encode("utf-8"), "text/html; charset=utf-8")
+
     def do_GET(self):
         p = urllib.parse.urlparse(self.path)
+        if not self.yetkili_mi():
+            return self.giris_sayfasi()
         if p.path == "/api/durum":
             for k, t0 in list(son_sinyal.items()):
                 if time.time() - t0 > 30:
@@ -924,7 +949,7 @@ class H(BaseHTTPRequestHandler):
                 yeni = [o for o in olaylar if o["t"] > son]
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
-                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "uzak": dict(uzak, sifre=AYAR.get("uzak_sifre") if not self.uzaktan_mi() else "", kanal=AYAR.get("link_kanali") if not self.uzaktan_mi() else ""), "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
                                          "kaynaklar": {k: {"basari": v["basari"], "acik": time.time() >= v["kapali_kadar"]} for k, v in kaynak_saglik.items()}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
                                          "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
@@ -972,7 +997,21 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
-        veri = json.loads(self.rfile.read(n) or b"{}")
+        govde = self.rfile.read(n) or b"{}"
+        if self.path == "/giris":
+            sifre = urllib.parse.parse_qs(govde.decode("utf-8", "ignore")).get("sifre", [""])[0].strip()
+            if sifre and sifre == str(AYAR.get("uzak_sifre")):
+                self.send_response(303)
+                self.send_header("Set-Cookie", "tt_oturum=%s; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax" % _oturum_anahtari())
+                self.send_header("Location", "/")
+                self.end_headers()
+                olay("SISTEM", "bilgi", "Uzaktan giriş yapıldı (%s)" % self.headers.get("Cf-Connecting-Ip", "?"))
+                return
+            time.sleep(1.5)
+            return self.giris_sayfasi("Şifre yanlış")
+        if not self.yetkili_mi():
+            return self.gonder(401, {"hata": "giriş gerekli"})
+        veri = json.loads(govde)
         if self.path == "/api/nabiz":
             k = veri.get("kaynak", "").upper()
             if k in ajan_durum:
@@ -1008,7 +1047,7 @@ class H(BaseHTTPRequestHandler):
                 bulunanlar[:] = [x for x in bulunanlar if x["id"] != veri.get("id")]
                 yaz_json(BULUNAN_F, bulunanlar)
         elif self.path == "/api/ayar":
-            for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti", "claude_api_anahtari"):
+            for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti", "claude_api_anahtari", "uzak_sifre"):
                 if k in veri:
                     AYAR[k] = veri[k]
             yaz_json(AYAR_F, AYAR)
@@ -1343,6 +1382,11 @@ def guvenli_yeniden_baslat():
     olay("SISTEM", "bilgi", "Yeni sürüme geçiliyor: tarayıcı kapatılıyor, program yeniden açılacak...")
     tarayici_kapat.set()
     tarayici_kapandi.wait(20)
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/f", "/im", "cloudflared.exe"], timeout=10, creationflags=0x08000000)
+        except Exception:
+            pass
     time.sleep(1)
     try:
         flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
@@ -1364,6 +1408,58 @@ def eski_tarayicilari_kapat(profil):
         subprocess.run(["powershell", "-NoProfile", "-Command", komut], timeout=20, creationflags=0x08000000)
     except Exception:
         pass
+
+
+# ===================== CANLI LINK (Cloudflare tuneli) =====================
+uzak = {"link": "", "durum": "kapalı"}
+CF_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+
+
+def _oturum_anahtari():
+    return hashlib.sha256(("titantek|" + str(AYAR.get("uzak_sifre", ""))).encode()).hexdigest()[:32]
+
+
+def link_yayinla(link):
+    for kanal, baslik in ((AYAR.get("link_kanali"), "TITANTEK canli link"), (AYAR.get("telefon_bildirim_kanali"), "Ajan Merkezi canli link")):
+        if not kanal:
+            continue
+        try:
+            req = urllib.request.Request("https://ntfy.sh/" + urllib.parse.quote(kanal), data=link.encode("utf-8"),
+                                         headers={"Title": baslik, "Click": link, "Tags": "globe_with_meridians"})
+            urllib.request.urlopen(req, timeout=15).read()
+        except Exception:
+            pass
+
+
+def uzak_erisim_dongu():
+    if os.name != "nt" or not AYAR.get("uzak_erisim", True):
+        return
+    exe = os.path.join(BASE, "cloudflared.exe")
+    while True:
+        try:
+            if not os.path.isfile(exe):
+                uzak["durum"] = "tünel aracı indiriliyor"
+                olay("SISTEM", "bilgi", "Canlı link için tünel aracı indiriliyor (bir kerelik)...")
+                req = urllib.request.Request(CF_URL, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=120) as yan, open(exe + ".tmp", "wb") as h:
+                    shutil.copyfileobj(yan, h)
+                os.replace(exe + ".tmp", exe)
+            uzak["durum"] = "bağlanıyor"
+            pr = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x08000000, cwd=BASE)
+            for satir in iter(pr.stdout.readline, b""):
+                m = re.search(rb"https://[a-z0-9-]+\.trycloudflare\.com", satir)
+                if m and not uzak["link"]:
+                    uzak["link"] = m.group(0).decode()
+                    uzak["durum"] = "açık"
+                    olay("SISTEM", "bulundu", "🌐 CANLI LİNK hazır: " + uzak["link"] + "  (şifre Ayarlar'da)")
+                    threading.Thread(target=link_yayinla, args=(uzak["link"],), daemon=True).start()
+            pr.wait()
+        except Exception as e:
+            olay("SISTEM", "hata", "Canlı link açılamadı: %s" % str(e)[:80])
+        uzak["link"] = ""
+        uzak["durum"] = "yeniden bağlanıyor"
+        time.sleep(30)
 
 
 def hizli_guncelleme():
@@ -1555,6 +1651,7 @@ def eski_kayitlari_temizle():
 
 
 def main():
+    threading.Thread(target=uzak_erisim_dongu, daemon=True).start()
     eski_kayitlari_temizle()
     with durum_kilit:
         for x in bulunanlar:
