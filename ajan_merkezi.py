@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 22
+SURUM = 23
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -458,7 +458,79 @@ incelemeler = deque(maxlen=3000)
 elenme_sayac = {}
 
 
+# ===================== TITANTEK YAPAY ZEKA CEKIRDEGI =====================
+# Binlerce ornek ilanla egitilmis model (musteri talebi / usta / satis / emlak / haber / sohbet).
+# Internet ve ucret gerektirmez; YOKSAY ve GERI AL ile kendini egitmeye devam eder.
+_MODEL = None
+MODEL_EK_F = os.path.join(BASE, "zeka_cekirdek_ogrenme.json")
+_model_ek = None
+
+
+def _model():
+    global _MODEL, _model_ek
+    if _MODEL is None:
+        try:
+            import arayuz
+            _MODEL = json.loads(arayuz.MODEL)
+        except Exception:
+            _MODEL = {"b": 0, "w": {}}
+        _model_ek = oku_json(MODEL_EK_F, {})
+    return _MODEL
+
+
+def _ozellik(metin):
+    t = re.sub(r"\d", "0", tr_kucuk(metin))
+    f = set()
+    w = re.findall(r"(?u)\b\w\w+\b", t)
+    f.update("w:" + x for x in w)
+    f.update("w:" + a + " " + b for a, b in zip(w, w[1:]))
+    for k in re.sub(r"\s+", " ", t).split():
+        k = " " + k + " "
+        for n in range(3, 6):
+            for i in range(0, max(1, len(k) - n + 1)):
+                f.add("c:" + k[i:i + n])
+                if len(k) < n:
+                    break
+    return f
+
+
+def model_olasilik(metin):
+    import math
+    M = _model()
+    f = _ozellik(metin)
+    z = M["b"] + sum(M["w"].get(x, 0) + _model_ek.get(x, 0) for x in f)
+    z = max(-30, min(30, z))
+    return 1 / (1 + math.exp(-z))
+
+
+def model_ogret(metin, musteri):
+    """Kullanici geri bildirimiyle (YOKSAY / GERI AL) cevrimici ogrenme."""
+    _model()
+    p = model_olasilik(metin)
+    hata = (1.0 if musteri else 0.0) - p
+    for x in _ozellik(metin):
+        _model_ek[x] = round(_model_ek.get(x, 0) + 0.12 * hata, 4)
+    try:
+        yaz_json(MODEL_EK_F, _model_ek)
+    except Exception:
+        pass
+
+
 def karar_ver(metin):
+    kabul, neden = _kural_karar(metin)
+    try:
+        p = model_olasilik(arayuz_temizle(metin))
+    except Exception:
+        return kabul, neden
+    sert = neden.startswith(("konu dışı", "kurumsal", "fiyat", "satıcı", "iş arayan"))
+    if kabul and p < 0.35:
+        return False, "yapay zekâ: müşteri talebi değil (%%%d)" % int(p * 100)
+    if not kabul and not sert and p >= 0.9 and any(k in tr_kucuk(metin) for k in BRANS_KELIME):
+        return True, "yapay zekâ: müşteri talebi (%%%d)" % int(p * 100)
+    return kabul, neden
+
+
+def _kural_karar(metin):
     """(kabul, neden) - her ilanin neden kabul/elendigini aciklar."""
     m = tr_kucuk(arayuz_temizle(metin))
     for k in RED_KELIME:
@@ -929,6 +1001,7 @@ class H(BaseHTTPRequestHandler):
                         x["yoksay"] = bool(veri.get("deger", True))
                         x["okundu"] = True
                         zeka_ogren(x, kotu=x["yoksay"])
+                        model_ogret(x.get("baslik", "") + " " + x.get("ozet", ""), musteri=not x["yoksay"])
                 yaz_json(BULUNAN_F, bulunanlar)
         elif self.path == "/api/sil":
             with durum_kilit:
@@ -1423,6 +1496,12 @@ def zeka_degerlendir(k):
     buyuk = [w for w in ZEKA_BUYUK if w in metin]
     if buyuk:
         puan += 10; neden.append("büyük iş ihtimali (" + buyuk[0] + ")")
+    try:
+        mp = model_olasilik(k.get("baslik", "") + " " + k.get("ozet", ""))
+        puan += int((mp - 0.5) * 30)
+        neden.insert(0, "🧠 Yapay zekâ: %%%d müşteri" % int(mp * 100))
+    except Exception:
+        pass
     yz = k.get("yz") or {}
     if yz.get("brans"):
         neden.insert(0, "🤖 Claude: " + (yz.get("ozet") or "gerçek müşteri talebi"))
