@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 13
+SURUM = 14
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -293,8 +293,34 @@ SATICI_KELIME = ["satılık", "satıyorum", "satışta", "satış", "toptan", "p
 FIYAT_RE = re.compile(r"\d[\d.,]*\s*(?:tl|₺|lira|try)\b|(?:tl|₺)\s*\d", re.I)
 
 
+# ---- ANLAM KURALLARI: "arıyorum" bir HIZMET/USTA icin mi? ----
+RED_KELIME = ["kiralık", "kiraya", "kiralamak", "satılık", "emlak", "daire", "arsa", "tarla", "hobi bahçesi", "bağ evi kiralık",
+              "araba", "otomobil", "araç arıyorum", "iş arıyorum", "işe girmek", "iş bakıyorum", "çalışacak yer", "cv",
+              "maaş", "sgk", "eleman arıyoruz", "personel arıyoruz", "kayıp", "kedi", "köpek", "ev arıyorum", "oda arıyorum",
+              "ev arkadaşı", "ikinci el", "takas", "hediye", "kampanya", "kurs arıyorum", "öğrenmek istiyorum"]
+_HIZMETCI = r"(sistem|sistemi|program|programı|cihaz|cihazı|marka|elektrikçi|elektrik ustası|elektrik ustasi|ustası|usta|firma|firması|şirket|programcı|yazılımcı|teknisyen|tamirci|montajcı|uzman|ekip|servis|biri|birini|kişi|yapan|kuran|bilen)"
+_ISTEK = r"(arıyorum|arıyoruz|lazım|gerekli|gerekiyor|tavsiye|önerebilir|önerir|önerisi|var mı|varmı|bulabilir)"
+HIZMET_RE = [
+    re.compile(_HIZMETCI + r"[^.!?\n]{0,25}?" + _ISTEK),
+    re.compile(r"(yaptırmak|yaptırmayı|kurdurmak|kurdurmayı|taktırmak|çektirmek|değiştirmek|değiştirtmek|tamir ettirmek|yazdırmak|döşetmek|kaplatmak|bakım yaptırmak)[^.!?\n]{0,20}?(istiyorum|istiyoruz|düşünüyorum|lazım|gerek)"),
+    re.compile(r"(kim yapar|kim kurar|kim yapıyor|nereye yaptırabilirim|nereden yaptırabilirim|kime yaptırabilirim|yapan var mı|yapan varmı|bilen var mı|bilen varmı|fiyat alabilir|teklif istiyorum|teklif almak istiyorum)"),
+    re.compile(r"(atıyor|çalışmıyor|bozuldu|yandı|arıza yaptı|arızalandı|kesiliyor|durdu)[^.!?\n]{0,40}?(usta|elektrikçi|yardım|ne yapmalı|ne yapabilirim|lazım|bakabilecek)"),
+]
+
+
+def tr_kucuk(metin):
+    return (metin or "").replace("İ", "i").replace("I", "ı").lower()
+
+
+def hizmet_talebi_mi(metin):
+    m = tr_kucuk(metin)
+    if any(k in m for k in RED_KELIME):
+        return False
+    return any(rx.search(m) for rx in HIZMET_RE)
+
+
 def satici_mi(metin):
-    m = metin.lower()
+    m = tr_kucuk(metin)
     return bool(FIYAT_RE.search(m)) or sum(1 for k in SATICI_KELIME if k in m) >= 1
 
 
@@ -305,10 +331,10 @@ def ankara_mi(metin):
 
 
 def puanla(sonuc):
-    metin = (sonuc["baslik"] + " " + sonuc["ozet"] + " " + sonuc.get("link", "")).lower()
+    metin = tr_kucuk(sonuc["baslik"] + " " + sonuc["ozet"] + " " + sonuc.get("link", ""))
     if any(h in metin for h in HARIC) or satici_mi(metin):
         return -1
-    if not any(t in metin for t in TALEP_KELIME):
+    if not any(t in metin for t in TALEP_KELIME) or not hizmet_talebi_mi(metin):
         return -1
     p = 0
     for b in AYAR["bolge"]:
@@ -343,6 +369,11 @@ def kaydet_bulunan(ajan, s, puan):
             return False
         gorulen.add(anahtar)
     tel, mail, kim = iletisim_getir(s)
+    if (tel or mail):
+        yz = claude_karar(s["baslik"] + "\n" + s["ozet"])
+        if yz is not None and not yz.get("talep"):
+            olay(ajan["id"], "bilgi", "Yapay zekâ eledi: " + s["baslik"][:60])
+            return False
     if not tel and not mail:
         olay(ajan["id"], "tarama", "İletişim yok, atlandı: " + s["baslik"][:60])
         return False
@@ -416,9 +447,9 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
     kaynak = kaynak.upper()
     ajan = {"id": kaynak, "ad": DIS_AJAN.get(kaynak, kaynak)}
     duz = re.sub(r"\s+", " ", metin or "").strip()
-    kucuk = duz.lower()
+    kucuk = tr_kucuk(duz)
     istatistik["incelenen"] += 1
-    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC) or satici_mi(kucuk):
+    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC) or satici_mi(kucuk) or not hizmet_talebi_mi(kucuk):
         return False
     if not any(k in kucuk for k in BRANS_KELIME):
         return False
@@ -438,10 +469,17 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
     with durum_kilit:
         if any(x["id"] == anahtar for x in bulunanlar):
             return False
+    yz = claude_karar(duz)
+    if yz is not None and not yz.get("talep"):
+        olay(kaynak, "bilgi", "Yapay zekâ eledi (müşteri talebi değil): " + duz[:60])
+        return False
+    with durum_kilit:
         kayit = {"id": anahtar, "baslik": (grup + ": " if grup else "") + duz[:110], "ozet": duz[:400], "link": link or "",
                  "kaynak": DIS_AJAN.get(kaynak, kaynak), "tarih": "", "tarih_iso": time.time(), "ajan": kaynak,
                  "ajan_ad": ajan["ad"], "puan": 9, "firma": kim, "profil": profil or "", "telefon": tel, "eposta": mail, "ankara": ankara_mi(duz + " " + (grup or "")),
                  "bulundu": time.strftime("%d.%m.%Y %H:%M"), "okundu": False}
+        if yz:
+            kayit["yz"] = yz
         zeka_degerlendir(kayit)
         bulunanlar.insert(0, kayit)
         istatistik["bulunan"] = len(bulunanlar)
@@ -613,7 +651,7 @@ class H(BaseHTTPRequestHandler):
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
                                          "bulunan_sayi": len(bulunanlar), "surum": SURUM, "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
-                                         "ayar": AYAR})
+                                         "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
             return self.gonder(200, siradaki_grup() or {})
         if p.path == "/api/gruplar":
@@ -686,7 +724,7 @@ class H(BaseHTTPRequestHandler):
                 bulunanlar[:] = [x for x in bulunanlar if x["id"] != veri.get("id")]
                 yaz_json(BULUNAN_F, bulunanlar)
         elif self.path == "/api/ayar":
-            for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti"):
+            for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti", "claude_api_anahtari"):
                 if k in veri:
                     AYAR[k] = veri[k]
             yaz_json(AYAR_F, AYAR)
@@ -989,8 +1027,35 @@ def zeka_ret_olasiligi(metin):
     return 1 / (1 + math.exp(-lo))
 
 
+def claude_karar(metin):
+    """Ayarlarda Claude API anahtari varsa ilani gercek yapay zekaya okutur. None = kullanilamadi."""
+    anahtar = (AYAR.get("claude_api_anahtari") or "").strip()
+    if not anahtar:
+        return None
+    istem = ("Sen TİTANTEK adlı bir firmanın müşteri bulma asistanısın. Firma şu işleri yapar: elektrik tesisatı/arıza, pano, "
+             "endüstriyel otomasyon (PLC, SCADA, HMI, makine revizyonu), yazılım ve yapay zekâ, PDKS/kartlı geçiş/turnike/plaka tanıma, "
+             "kamera/alarm, akıllı ev/villa/sera otomasyonu, GES/güneş enerjisi, network/fiber, epoksi zemin/beton silim.\n"
+             "Aşağıdaki paylaşım, birinin bu hizmetlerden birini SATIN ALMAK / YAPTIRMAK istediği gerçek bir müşteri talebi mi? "
+             "Satış ilanı, reklam, kiralık/satılık mülk, iş arayan kişi, eleman ilanı, sohbet ise HAYIR.\n"
+             "Sadece şu JSON'u yaz: {\"talep\": true/false, \"brans\": \"...\", \"ozet\": \"en fazla 12 kelime\", \"aciliyet\": \"yüksek/orta/düşük\"}\n\n"
+             "Paylaşım:\n" + metin[:1500])
+    try:
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
+                                     data=json.dumps({"model": AYAR.get("claude_model", "claude-haiku-5-5"), "max_tokens": 150,
+                                                      "messages": [{"role": "user", "content": istem}]}).encode("utf-8"),
+                                     headers={"x-api-key": anahtar, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=25) as yan:
+            cevap = json.loads(yan.read().decode("utf-8"))
+        yazi = "".join(b.get("text", "") for b in cevap.get("content", []))
+        m = re.search(r"\{.*\}", yazi, re.S)
+        return json.loads(m.group(0)) if m else None
+    except Exception as e:
+        olay("SISTEM", "hata", "Yapay zekâ (Claude) çağrısı başarısız: %s" % str(e)[:80])
+        return None
+
+
 def zeka_degerlendir(k):
-    metin = (k.get("baslik", "") + " " + k.get("ozet", "")).lower()
+    metin = tr_kucuk(k.get("baslik", "") + " " + k.get("ozet", ""))
     neden = []
     puan = 30
     brans = max(ZEKA_BRANS, key=lambda b: sum(1 for w in ZEKA_BRANS[b] if w in metin))
@@ -1012,6 +1077,12 @@ def zeka_degerlendir(k):
     buyuk = [w for w in ZEKA_BUYUK if w in metin]
     if buyuk:
         puan += 10; neden.append("büyük iş ihtimali (" + buyuk[0] + ")")
+    yz = k.get("yz") or {}
+    if yz.get("brans"):
+        neden.insert(0, "🤖 Claude: " + (yz.get("ozet") or "gerçek müşteri talebi"))
+        puan += 10
+        if str(yz.get("aciliyet", "")).startswith("yüksek") and not acil:
+            puan += 10; acil = ["yapay zekâ: acil"]
     ret = zeka_ret_olasiligi(metin)
     if ret is not None:
         puan -= int((ret - 0.5) * 40)
@@ -1046,8 +1117,8 @@ def eski_kayitlari_temizle():
         once = len(bulunanlar)
         kalan = []
         for x in bulunanlar:
-            metin = (x.get("baslik", "") + " " + x.get("ozet", "")).lower()
-            if satici_mi(metin) or not any(t in metin for t in TALEP_KELIME) or any(h in metin for h in HARIC):
+            metin = tr_kucuk(x.get("baslik", "") + " " + x.get("ozet", ""))
+            if satici_mi(metin) or not any(t in metin for t in TALEP_KELIME) or any(h in metin for h in HARIC) or not hizmet_talebi_mi(metin):
                 continue
             kalan.append(x)
         bulunanlar[:] = kalan
