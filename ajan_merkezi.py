@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 17
+SURUM = 18
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -22,6 +22,7 @@ VARSAYILAN_AYAR = {
     "ses": True,
     "otomatik_katil": True,
     "gunluk_katilma_limiti": 6,
+    "web_gun": 7,
 }
 
 # BIREYSEL MUSTERI (sahis) ilanlari - sadece BUGUN, sadece ILETISIM BILGISI OLANLAR.
@@ -142,12 +143,30 @@ _SEKTOR = [
 for i_, ad_, rk_, konular_ in _SEKTOR:
     _TANIM.append((i_, ad_, rk_, TURKIYE, [k.replace("{k}", kn) for kn in konular_ for k in random.sample(_KALIP, 1)] +
                    ["{b} " + kn for kn in konular_]))
+_TANIM += [
+    ("F_TECHNOPAT", "Technopat Forum", "#ff9800", TURKIYE, ['site:technopat.net elektrikçi tavsiye', 'site:technopat.net akıllı ev kurulum tavsiye',
+                                                          'site:technopat.net kamera sistemi önerisi', 'site:technopat.net güneş paneli tavsiye']),
+    ("F_DH", "DonanımHaber Forum", "#ffa726", TURKIYE, ['site:forum.donanimhaber.com elektrikçi önerisi', 'site:forum.donanimhaber.com kamera sistemi kurulum',
+                                                       'site:forum.donanimhaber.com akıllı ev', 'site:forum.donanimhaber.com güneş enerjisi kurulum']),
+    ("F_R10", "R10 İş Verenler", "#ffb74d", TURKIYE, ['site:r10.net yazılım yaptırılacak', 'site:r10.net program yaptırmak istiyorum',
+                                                     'site:r10.net stok programı yaptırılacak', 'site:r10.net otomasyon yazılımı']),
+    ("F_EP", "ElektrikPort / Mühendis", "#ffcc80", TURKIYE, ['site:elektrikport.com PLC proje yaptırmak', 'site:muhendisforum.net PLC yaptırmak',
+                                                            'site:elektrikport.com pano yaptırmak']),
+    ("F_EKSI", "Ekşi / Sosyal", "#ffe0b2", TURKIYE, ['site:eksisozluk.com elektrikçi tavsiye', 'site:eksisozluk.com akıllı ev tavsiye',
+                                                    'site:eksisozluk.com güneş paneli kurulumu', 'site:eksisozluk.com epoksi zemin']),
+    ("F_SIKAYET", "Şikayet → Fırsat", "#ef9a9a", TURKIYE, ['site:sikayetvar.com kamera sistemi kurulum', 'site:sikayetvar.com pdks',
+                                                          'site:sikayetvar.com güneş paneli kurulum firma', 'site:sikayetvar.com otomasyon firması']),
+    ("F_BIONLUK", "Freelance Talepler", "#80cbc4", TURKIYE, ['site:bionluk.com yazılım yaptırmak istiyorum', 'site:bionluk.com otomasyon',
+                                                            'site:upwork.com PLC programming Turkey', 'site:freelancer.com PLC SCADA']),
+    ("F_YOUTUBE", "YouTube Yorumları", "#ff5252", TURKIYE, ['site:youtube.com PLC kursu yorum yaptırmak', 'site:youtube.com epoksi zemin uygulama Ankara',
+                                                           'site:youtube.com akıllı ev kurulum fiyat']),
+]
 AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": kp, "sorgular": sq} for i, ad, rk, kp, sq in _TANIM]
 
 # Musteri TALEBI oldugunu gosteren (1. agiz) ifadeler - en az biri sart
 TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Denizli", "Gaziantep", "Kahramanmaraş", "Kocaeli", "Ankara"]
 
-TALEP_KELIME = ["arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "yaptırmak istiyoruz", "kurdurmak istiyorum",
+TALEP_KELIME = ["tavsiye", "arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "yaptırmak istiyoruz", "kurdurmak istiyorum",
                 "taktırmak istiyorum", "çektirmek istiyorum", "tavsiye eder", "önerebilir", "önerir misiniz", "bilen var mı",
                 "bilen varmı", "kim yapar", "kim yapıyor", "ihtiyacım var", "ihtiyacımız var", "teklif istiyorum",
                 "fiyat alabilir miyim", "değiştirmek istiyorum", "usta lazım", "yapan var mı", "yapan varmı",
@@ -245,7 +264,7 @@ def kaynak_bing(q):
     if aid and aid in ajan_durum:
         ajan_durum[aid]["durum"] = "TARIYOR"
         ajan_durum[aid]["t"] = time.time()
-    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR["sadece_son_gun"])))})
+    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR.get("web_gun", 7))))})
     out = []
     for it in ET.fromstring(http_get(url)).iter("item"):
         out.append({"baslik": temizle(it.findtext("title")), "link": it.findtext("link") or "",
@@ -266,7 +285,83 @@ def kaynak_ddg(q):
     return out
 
 
-KAYNAKLAR = [("Bing", kaynak_bing)]  # Google Haberler ve DuckDuckGo otomatik aramayi engelliyor
+# ---- Ek arama motorlari (genel ayristirici: dis baglantilar + yanindaki metin) ----
+_motor_kilit = {}
+_motor_son = {}
+
+
+def _motor_bekle(ad, aralik=2.5):
+    kl = _motor_kilit.setdefault(ad, threading.Lock())
+    with kl:
+        b = aralik - (time.time() - _motor_son.get(ad, 0))
+        if b > 0:
+            time.sleep(b)
+        _motor_son[ad] = time.time()
+    aid = getattr(_yerel, "ajan", None)
+    if aid and aid in ajan_durum:
+        ajan_durum[aid]["durum"] = "TARIYOR"
+        ajan_durum[aid]["t"] = time.time()
+
+
+def _genel_ayristir(h, motor, haric_alan):
+    out, gorulen = [], set()
+    for m in re.finditer(r'<a\b[^>]*href="(https?://[^"]+)"[^>]*>(.*?)</a>', h, re.S):
+        link, baslik = html.unescape(m.group(1)), temizle(m.group(2))
+        if "RU=" in link:  # yahoo yonlendirme
+            link = urllib.parse.unquote(link.split("RU=")[1].split("/R")[0])
+        if len(baslik) < 18 or any(d in link for d in haric_alan) or link in gorulen:
+            continue
+        gorulen.add(link)
+        ozet = temizle(h[m.end(): m.end() + 1200])[:300]
+        out.append({"baslik": baslik[:200], "link": link, "ozet": ozet, "kaynak": motor, "tarih": ""})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def kaynak_yahoo(q):
+    _motor_bekle("Yahoo")
+    h = http_get("https://search.yahoo.com/search?" + urllib.parse.urlencode({"p": q, "vl": "lang_tr", "btf": "w"}))
+    return _genel_ayristir(h, "Yahoo", ["yahoo.com", "yimg.com", "bing.com/aclick"])
+
+
+def kaynak_brave(q):
+    _motor_bekle("Brave", 4)
+    h = http_get("https://search.brave.com/search?" + urllib.parse.urlencode({"q": q, "tf": "pw", "country": "tr"}))
+    return _genel_ayristir(h, "Brave", ["brave.com", "imgs.search"])
+
+
+def kaynak_mojeek(q):
+    _motor_bekle("Mojeek", 3)
+    h = http_get("https://www.mojeek.com/search?" + urllib.parse.urlencode({"q": q, "lb": "tr"}))
+    return _genel_ayristir(h, "Mojeek", ["mojeek.com"])
+
+
+def kaynak_ddg_lite(q):
+    _motor_bekle("DuckDuckGo", 4)
+    h = http_get("https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": q, "kl": "tr-tr", "df": "w"}))
+    return _genel_ayristir(h, "DuckDuckGo", ["duckduckgo.com"])
+
+
+KAYNAKLAR = [("Bing", kaynak_bing), ("Yahoo", kaynak_yahoo), ("Brave", kaynak_brave), ("Mojeek", kaynak_mojeek), ("DuckDuckGo", kaynak_ddg_lite)]
+# Kaynak sagligi: ust uste 4 hata -> 30 dk dinlendir
+kaynak_saglik = {ad: {"hata": 0, "kapali_kadar": 0, "basari": 0} for ad, _ in KAYNAKLAR}
+
+
+def kaynak_sec(adet=2):
+    acik = [k for k in KAYNAKLAR if time.time() >= kaynak_saglik[k[0]]["kapali_kadar"]]
+    return random.sample(acik, min(adet, len(acik))) if acik else KAYNAKLAR[:1]
+
+
+def kaynak_sonuc(ad, basarili):
+    ks = kaynak_saglik[ad]
+    if basarili:
+        ks["hata"] = 0; ks["basari"] += 1
+    else:
+        ks["hata"] += 1
+        if ks["hata"] >= 4:
+            ks["kapali_kadar"] = time.time() + 1800; ks["hata"] = 0
+            olay("SISTEM", "bilgi", "%s şu an engelliyor, 30 dk dinlendiriliyor" % ad)
 
 
 from email.utils import parsedate_to_datetime
@@ -280,7 +375,7 @@ def taze_mi(s):
     try:
         t = parsedate_to_datetime(s["tarih"])
         s["tarih_iso"] = t.timestamp()
-        return (time.time() - t.timestamp()) <= int(AYAR["sadece_son_gun"]) * 86400 + 3600
+        return (time.time() - t.timestamp()) <= int(AYAR.get("web_gun", 7)) * 86400 + 3600
     except Exception:
         return True
 
@@ -437,7 +532,7 @@ def iletisim_getir(s):
     return tel, mail, kim
 
 
-DIS_AJAN = {"FACEBOOK": "Facebook Grup Gözcüsü", "INSTAGRAM": "Instagram Gözcüsü", "WHATSAPP": "WhatsApp Grup Gözcüsü"}
+DIS_AJAN = {"FACEBOOK": "Facebook Grup Gözcüsü", "INSTAGRAM": "Instagram Gözcüsü", "WHATSAPP": "WhatsApp Grup Gözcüsü", "X": "X (Twitter) Gözcüsü"}
 
 
 WA_GONDEREN = re.compile(r"^\[[^\]]*\]\s*([^:]{2,40}):")
@@ -599,7 +694,7 @@ def ajan_dongu(ajan, gecikme):
         for sablon in ajan["sorgular"]:
             for b in tur_bolge if "{b}" in sablon else [""]:
                 q = sablon.replace("{b}", b).strip()
-                for kad, kfn in KAYNAKLAR:
+                for kad, kfn in kaynak_sec(2):
                     if not calisiyor["aktif"]:
                         break
                     _yerel.ajan = ajan["id"]
@@ -607,8 +702,10 @@ def ajan_dongu(ajan, gecikme):
                     olay(ajan["id"], "tarama", "🔎 %s'de ARANIYOR: \"%s\"" % (kad, q))
                     try:
                         sonuclar = kfn(q)
+                        kaynak_sonuc(kad, True)
                     except Exception as e:
                         olay(ajan["id"], "hata", "%s ulaşılamadı (%s)" % (kad, type(e).__name__))
+                        kaynak_sonuc(kad, False)
                         sonuclar = []
                     istatistik["tarama"] += 1
                     ajan_durum[ajan["id"]]["sayac"] += 1
@@ -658,7 +755,8 @@ class H(BaseHTTPRequestHandler):
                 yeni = [o for o in olaylar if o["t"] > son]
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
-                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
+                                         "kaynaklar": {k: {"basari": v["basari"], "acik": time.time() >= v["kapali_kadar"]} for k, v in kaynak_saglik.items()}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
                                          "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
             return self.gonder(200, siradaki_grup() or {})
@@ -812,22 +910,30 @@ def gozcu_tarayici():
         return ""
 
     if "--guncelleme-sonrasi" in sys.argv:
-        time.sleep(8)  # eski surumun Chrome'u kapansin
-    for kanal in ("chrome", "msedge", None):
-        try:
-            pw = sync_playwright().start()
-            ctx = pw.chromium.launch_persistent_context(
-                profil, channel=kanal, headless=False, no_viewport=True,
-                args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
-                ignore_default_args=["--enable-automation"])
-            break
-        except Exception as e:
+        time.sleep(3)
+    ctx = None
+    hata = None
+    for deneme in range(4):
+        if deneme:
+            eski_tarayicilari_kapat(profil)
+            time.sleep(4)
+        for kanal in ("chrome", "msedge", None):
             try:
-                pw.stop()
-            except Exception:
-                pass
-            ctx = None
-            hata = e
+                pw = sync_playwright().start()
+                ctx = pw.chromium.launch_persistent_context(
+                    profil, channel=kanal, headless=False, no_viewport=True,
+                    args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+                    ignore_default_args=["--enable-automation"])
+                break
+            except Exception as e:
+                try:
+                    pw.stop()
+                except Exception:
+                    pass
+                ctx = None
+                hata = e
+        if ctx:
+            break
     if not ctx:
         olay("SISTEM", "hata", "Chrome açılamadı: %s" % str(hata)[:80])
         return
@@ -844,6 +950,12 @@ def gozcu_tarayici():
         fb.goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
     except Exception:
         pass
+    if not os.path.exists(os.path.join(profil, "x_acildi")):
+        try:
+            ctx.new_page().goto("https://x.com/login", wait_until="domcontentloaded")
+            open(os.path.join(profil, "x_acildi"), "w").close()
+        except Exception:
+            pass
     wa.bring_to_front()
     olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)")
     fb_kaydir = 0
@@ -860,11 +972,25 @@ def gozcu_tarayici():
                     "kamera taktırmak istiyorum", "kamera sistemi kim kurar", "alarm sistemi tavsiye",
                     "akıllı ev sistemi yaptırmak", "güneş paneli kurdurmak istiyorum", "GES kurulum tavsiye",
                     "stok programı tavsiye", "program yazdırmak istiyorum", "yazılımcı arıyorum", "pano yaptırmak istiyorum",
-                    "jeneratör arıza usta", "kaçak akım atıyor", "sigorta atıyor elektrikçi", "fiber internet çektirmek"]
+                    "jeneratör arıza usta", "kaçak akım atıyor", "sigorta atıyor elektrikçi", "fiber internet çektirmek",
+                    "konveyör yaptırmak", "makine revizyonu yaptırmak", "CNC elektrik arıza usta", "HMI ekran programlama",
+                    "puantaj sistemi önerisi", "parmak izi cihazı tavsiye", "site girişi plaka tanıma", "bariyer sistemi tavsiye",
+                    "garaj zemin epoksi", "otopark epoksi kaplama", "depo zemin kaplama", "villa otomasyonu yaptırmak",
+                    "sera otomasyonu", "kümes otomasyonu", "inverter arızası", "güneş paneli bakım", "web sitesi yaptırmak istiyorum",
+                    "mobil uygulama yaptırmak", "barkod sistemi tavsiye", "elektrik panosu yaptırmak", "aydınlatma montajı usta"]
     FB_FILTRE = "eyJyZWNlbnRfcG9zdHM6MCI6IntcIm5hbWVcIjogXCJyZWNlbnRfcG9zdHNcIiwgXCJhcmdzXCI6IFwiXCJ9In0="
     sonraki_gonderi_arama = [time.time() + (8 if os.environ.get("TT_TEST_HTML") else 60)]
     gonderi_sira = [0]
+    sonraki_x_arama = [time.time() + 150]
     while True:
+        if tarayici_kapat.is_set():
+            try:
+                ctx.close()
+                pw.stop()
+            except Exception:
+                pass
+            tarayici_kapandi.set()
+            return
         try:
             wa.wait_for_timeout(5000)
         except Exception:
@@ -887,7 +1013,7 @@ def gozcu_tarayici():
                 pass
         # Facebook'ta en yeni GONDERILERDE talep ara - 4 dakikada bir, konular sirayla
         if time.time() >= sonraki_gonderi_arama[0]:
-            sonraki_gonderi_arama[0] = time.time() + 4 * 60
+            sonraki_gonderi_arama[0] = time.time() + 3 * 60
             konu = FB_TALEP_ARA[gonderi_sira[0] % len(FB_TALEP_ARA)]
             gonderi_sira[0] += 1
             try:
@@ -896,12 +1022,30 @@ def gozcu_tarayici():
                          wait_until="domcontentloaded")
                 ajan_durum["FACEBOOK"].update(durum="TARIYOR", sorgu="Gönderi arama: " + konu, kaynak="Facebook")
                 son_sinyal["FACEBOOK"] = time.time()
-                olay("FACEBOOK", "tarama", "Facebook en yeni gönderiler → " + konu)
+                olay("FACEBOOK", "tarama", "🔎 Facebook en yeni gönderilerde ARANIYOR: \"%s\"" % konu)
                 for _ in range(6):
                     ara.wait_for_timeout(2500)
                     ara.mouse.wheel(0, 1600)
                 ara.wait_for_timeout(3000)
                 ara.close()
+                wa.bring_to_front()
+            except Exception:
+                pass
+        # X (Twitter) canli arama - 6 dakikada bir (X'e giris yapildiysa sonuc gelir)
+        if time.time() >= sonraki_x_arama[0]:
+            sonraki_x_arama[0] = time.time() + 6 * 60
+            konu = FB_TALEP_ARA[(gonderi_sira[0] * 7) % len(FB_TALEP_ARA)]
+            try:
+                xs = ctx.new_page()
+                xs.goto("https://x.com/search?q=" + urllib.parse.quote(konu + " lang:tr") + "&f=live", wait_until="domcontentloaded")
+                ajan_durum["X"].update(durum="TARIYOR", sorgu="Canlı arama: " + konu, kaynak="X")
+                son_sinyal["X"] = time.time()
+                olay("X", "tarama", "🔎 X canlı akışında ARANIYOR: \"%s\"" % konu)
+                for _ in range(5):
+                    xs.wait_for_timeout(2500)
+                    xs.mouse.wheel(0, 1500)
+                xs.wait_for_timeout(2000)
+                xs.close()
                 wa.bring_to_front()
             except Exception:
                 pass
@@ -949,12 +1093,54 @@ def gozcu_tarayici():
 TUM_AJANLAR = AJANLAR + [{"id": "GRUP", "ad": "Grup Bulucu", "renk": "#25d366"},
                          {"id": "WHATSAPP", "ad": "WhatsApp Gözcüsü", "renk": "#25d366"},
                          {"id": "FACEBOOK", "ad": "Facebook Gözcüsü", "renk": "#1877f2"},
-                         {"id": "INSTAGRAM", "ad": "Instagram Gözcüsü", "renk": "#e1306c"}]
+                         {"id": "INSTAGRAM", "ad": "Instagram Gözcüsü", "renk": "#e1306c"},
+                         {"id": "X", "ad": "X (Twitter) Gözcüsü", "renk": "#e7e9ea"}]
 son_sinyal = {}
 
 
 # ---- HIZLI GUNCELLEME: her 2 dakikada GitHub'i kontrol eder, yeni surum varsa hemen gecer ----
 GUNCEL_DEPO = "https://raw.githubusercontent.com/azon222/titantek-ajan-guncelleme/main/"
+
+
+tarayici_kapat = threading.Event()
+tarayici_kapandi = threading.Event()
+
+
+def yeni_surec_ortami():
+    """PyInstaller tek-dosya exe'yi icinden yeniden baslatirken eski gecici klasoru kullanmasin (cokme sebebi)."""
+    env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    for k in list(env):
+        if k.startswith("_PYI") or k.startswith("_MEI"):
+            env.pop(k, None)
+    return env
+
+
+def guvenli_yeniden_baslat():
+    olay("SISTEM", "bilgi", "Yeni sürüme geçiliyor: tarayıcı kapatılıyor, program yeniden açılacak...")
+    tarayici_kapat.set()
+    tarayici_kapandi.wait(20)
+    time.sleep(1)
+    try:
+        flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+        subprocess.Popen([sys.executable, "--guncelleme-sonrasi"], cwd=BASE, env=yeni_surec_ortami(),
+                         creationflags=flags, close_fds=True)
+    except Exception as e:
+        olay("SISTEM", "hata", "Yeniden başlatılamadı: %s" % e)
+        return
+    os._exit(0)
+
+
+def eski_tarayicilari_kapat(profil):
+    """Onceki surumden kalan, ayni profili kilitleyen Chrome'lari kapatir (Windows)."""
+    if os.name != "nt":
+        return
+    try:
+        komut = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' or Name='msedge.exe'\" | "
+                 "Where-Object { $_.CommandLine -like '*tarayici_profili*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+        subprocess.run(["powershell", "-NoProfile", "-Command", komut], timeout=20, creationflags=0x08000000)
+    except Exception:
+        pass
 
 
 def hizli_guncelleme():
@@ -979,8 +1165,7 @@ def hizli_guncelleme():
                 with open(os.path.join(klasor, "surum.json"), "w", encoding="utf-8") as h:
                     json.dump(uzak, h, ensure_ascii=False)
                 if getattr(sys, "frozen", False):
-                    subprocess.Popen([sys.executable, "--guncelleme-sonrasi"], cwd=BASE)
-                    os._exit(0)
+                    guvenli_yeniden_baslat()
             elif not getattr(hizli_guncelleme, "ok", False):
                 hizli_guncelleme.ok = True
                 olay("SISTEM", "bilgi", "Güncelleme bağlantısı çalışıyor (en son sürüm: %s)" % uzak["surum"])
@@ -1147,7 +1332,7 @@ def main():
             if "zeka" not in x:
                 zeka_degerlendir(x)
     threading.Thread(target=hizli_guncelleme, daemon=True).start()
-    for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM"):
+    for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM", "X"):
         ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
     threading.Thread(target=grup_bulucu, daemon=True).start()
     if "--tarayici-yok" not in sys.argv:
