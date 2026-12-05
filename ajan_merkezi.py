@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 9
+SURUM = 10
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
