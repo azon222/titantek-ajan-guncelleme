@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 28
+SURUM = 29
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -1149,6 +1149,9 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
         if p.path == "/api/kurumsal":
             with durum_kilit:
                 return self.gonder(200, kurumsal[:800])
+        if p.path == "/api/sohbet_durum":
+            h, c = ollama_hazir()
+            return self.gonder(200, dict(sohbet_durum, yerel_hazir=h, ollama_calisiyor=c, claude=bool(AYAR.get("claude_api_anahtari")), model=sohbet_modeli()))
         if p.path == "/api/gruplar":
             with durum_kilit:
                 return self.gonder(200, gruplar)
@@ -1238,6 +1241,22 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                     if f["id"] == veri.get("id"):
                         f["durum"] = veri.get("durum", "yeni")
                 yaz_json(KURUMSAL_F, kurumsal)
+        elif self.path == "/api/sohbet":
+            try:
+                cevap = sohbet_cevap(veri.get("gecmis", []))
+            except Exception as e:
+                return self.gonder(200, {"cevap": "Bir hata oldu: %s" % str(e)[:100], "motor": sohbet_durum["motor"]})
+            if cevap is None:
+                return self.gonder(200, {"kurulum_gerekli": True, "durum": sohbet_durum})
+            if "[[DURDUR]]" in cevap:
+                calisiyor["aktif"] = False; olay("SISTEM", "bilgi", "Sohbetten: tarama DURDURULDU")
+            if "[[BASLAT]]" in cevap:
+                calisiyor["aktif"] = True; olay("SISTEM", "bilgi", "Sohbetten: tarama BAŞLATILDI")
+            return self.gonder(200, {"cevap": cevap.replace("[[DURDUR]]", "").replace("[[BASLAT]]", "").strip(), "motor": sohbet_durum["motor"]})
+        elif self.path == "/api/sohbet_kur":
+            if not sohbet_durum["kurulum"] or sohbet_durum["kurulum"].startswith(("hata", "kurulamadı")):
+                sohbet_durum["kurulum"] = "başlıyor"
+                threading.Thread(target=ollama_kur, daemon=True).start()
         elif self.path == "/api/sil":
             with durum_kilit:
                 silinen = [x for x in bulunanlar if x["id"] == veri.get("id")]
@@ -1664,6 +1683,134 @@ def uzak_erisim_dongu():
         uzak["link"] = ""
         uzak["durum"] = "yeniden bağlanıyor"
         time.sleep(30)
+
+
+# ===================== SOHBET YAPAY ZEKASI =====================
+# Oncelik: Claude API anahtari varsa Claude; yoksa bilgisayarda calisan Ollama (ucretsiz, Turkce Qwen modeli).
+OLLAMA = "http://127.0.0.1:11434"
+sohbet_durum = {"motor": "", "kurulum": "", "ilerleme": ""}
+
+
+def _ram_gb():
+    try:
+        import ctypes
+
+        class M(ctypes.Structure):
+            _fields_ = [("l", ctypes.c_ulong), ("y", ctypes.c_ulong), ("t", ctypes.c_ulonglong), ("a", ctypes.c_ulonglong),
+                        ("tp", ctypes.c_ulonglong), ("ap", ctypes.c_ulonglong), ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong), ("e", ctypes.c_ulonglong)]
+        m = M(); m.l = ctypes.sizeof(M)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+        return m.t / 1024 ** 3
+    except Exception:
+        return 8
+
+
+def sohbet_modeli():
+    return AYAR.get("sohbet_modeli") or ("qwen2.5:7b" if _ram_gb() >= 15 else "qwen2.5:3b")
+
+
+def _ollama_istek(yol, veri=None, timeout=10):
+    req = urllib.request.Request(OLLAMA + yol, data=json.dumps(veri).encode() if veri is not None else None,
+                                 headers={"Content-Type": "application/json"}, method="POST" if veri is not None else "GET")
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def ollama_hazir():
+    try:
+        with _ollama_istek("/api/tags", timeout=3) as y:
+            modeller = [m["name"] for m in json.loads(y.read()).get("models", [])]
+        return any(m.startswith(sohbet_modeli().split(":")[0]) for m in modeller), True
+    except Exception:
+        return False, False
+
+
+def ollama_kur():
+    """Ollama'yi kurar ve Turkce modeli indirir (bir kerelik)."""
+    try:
+        model_var, calisiyor_mu = ollama_hazir()
+        if not calisiyor_mu:
+            sohbet_durum["kurulum"] = "Ollama indiriliyor..."
+            kur = os.path.join(BASE, "OllamaSetup.exe")
+            if not os.path.isfile(kur):
+                with urllib.request.urlopen(urllib.request.Request("https://ollama.com/download/OllamaSetup.exe",
+                                                                   headers={"User-Agent": "Mozilla/5.0"}), timeout=600) as y, open(kur + ".tmp", "wb") as h:
+                    shutil.copyfileobj(y, h)
+                os.replace(kur + ".tmp", kur)
+            sohbet_durum["kurulum"] = "Ollama kuruluyor (birkaç dakika)..."
+            subprocess.run([kur, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=900)
+            for _ in range(60):
+                if ollama_hazir()[1]:
+                    break
+                time.sleep(3)
+        if not ollama_hazir()[1]:
+            yol = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama app.exe")
+            if os.path.isfile(yol):
+                subprocess.Popen([yol]); time.sleep(10)
+        if not ollama_hazir()[0]:
+            model = sohbet_modeli()
+            sohbet_durum["kurulum"] = "Türkçe model indiriliyor: " + model
+            with _ollama_istek("/api/pull", {"model": model, "stream": True}, timeout=7200) as y:
+                for satir in y:
+                    try:
+                        d = json.loads(satir)
+                        if d.get("total"):
+                            sohbet_durum["ilerleme"] = "%%%d" % (d.get("completed", 0) * 100 // d["total"])
+                    except Exception:
+                        pass
+        sohbet_durum["kurulum"] = "hazır" if ollama_hazir()[0] else "kurulamadı"
+        olay("SISTEM", "bilgi", "Sohbet yapay zekâsı: " + sohbet_durum["kurulum"])
+    except Exception as e:
+        sohbet_durum["kurulum"] = "hata: " + str(e)[:80]
+        olay("SISTEM", "hata", "Sohbet yapay zekâsı kurulamadı: %s" % str(e)[:80])
+
+
+def sohbet_baglam():
+    with durum_kilit:
+        mus = [x for x in bulunanlar if not x.get("yoksay")][:8]
+        kur = [f for f in kurumsal if f.get("durum") == "yeni"][:8]
+        kur_s = {d: sum(1 for f in kurumsal if f.get("durum") == d) for d in ("yeni", "arandi", "teklif")}
+    ms = "\n".join("- %s | tel: %s | puan: %s | %s" % (x.get("baslik", "")[:90], ", ".join(x.get("telefon") or []) or (x.get("firma") or "-"),
+                                                       (x.get("zeka") or {}).get("puan", "?"), x.get("bulundu", "")) for x in mus) or "- (henüz yok)"
+    ks = "\n".join("- %s | %s | öneri: %s | tel: %s | mail: %s" % (f["firma"], f["sinyal"], f["hizmet"], ", ".join(f.get("tel") or []) or "-",
+                                                                   ", ".join(f.get("mail") or []) or "-") for f in kur) or "- (henüz yok)"
+    aktif = sum(1 for v in ajan_durum.values() if v.get("durum") == "TARIYOR")
+    return ("Sen TİTANTEK Ajan Merkezi'nin yapay zekâ asistanısın. Kullanıcı firmanın sahibi; arkadaşça, kısa ve sade Türkçe konuş, "
+            "uzun açıklama yapma, ona ismiyle hitap etme. Uydurma bilgi verme; bilmediğini söyle.\n"
+            "FİRMA: TİTANTEK (Ankara, Sincan). İşler: endüstriyel otomasyon (PLC, SCADA, HMI, makine revizyonu), elektrik tesisatı ve pano, "
+            "PDKS/kartlı geçiş/turnike/plaka tanıma, kamera-alarm, akıllı ev/villa/sera otomasyonu, GES, network/fiber, yazılım ve yapay zekâ, "
+            "epoksi zemin. Öncelik Ankara, hedef tüm Türkiye. Tel: 0530 340 50 96.\n"
+            "PROGRAM DURUMU (%s): %d ajan, %d aktif tarıyor, toplam %d tarama, %d ilan incelendi, %d müşteri kaydı. "
+            "Kurumsal: %d yeni, %d arandı, %d teklif verildi. Sürüm %d.\n"
+            "SON MÜŞTERİ KAYITLARI:\n%s\nYENİ KURUMSAL FIRSATLAR:\n%s\n"
+            "Kullanıcı tarama durdurmak isterse cevabının sonuna [[DURDUR]], başlatmak isterse [[BASLAT]] yaz.") % (
+        time.strftime("%d.%m.%Y %H:%M"), len(ajan_durum), aktif, istatistik["tarama"], istatistik["incelenen"], len(bulunanlar),
+        kur_s["yeni"], kur_s["arandi"], kur_s["teklif"], SURUM, ms, ks)
+
+
+def sohbet_cevap(gecmis):
+    sistem = sohbet_baglam()
+    gecmis = [m for m in gecmis if m.get("role") in ("user", "assistant") and m.get("content")][-12:]
+    anahtar = (AYAR.get("claude_api_anahtari") or "").strip()
+    if anahtar:
+        try:
+            req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST",
+                                         data=json.dumps({"model": AYAR.get("claude_sohbet_modeli", "claude-sonnet-5-5"), "max_tokens": 700,
+                                                          "system": sistem, "messages": gecmis}).encode("utf-8"),
+                                         headers={"x-api-key": anahtar, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            with urllib.request.urlopen(req, timeout=60) as y:
+                c = json.loads(y.read().decode("utf-8"))
+            sohbet_durum["motor"] = "Claude"
+            return "".join(b.get("text", "") for b in c.get("content", []))
+        except Exception as e:
+            olay("SISTEM", "hata", "Claude sohbet hatası, yerel modele geçiliyor: %s" % str(e)[:60])
+    hazir, _ = ollama_hazir()
+    if not hazir:
+        return None
+    with _ollama_istek("/api/chat", {"model": sohbet_modeli(), "stream": False, "options": {"temperature": 0.6, "num_ctx": 4096},
+                                     "messages": [{"role": "system", "content": sistem}] + gecmis}, timeout=300) as y:
+        c = json.loads(y.read().decode("utf-8"))
+    sohbet_durum["motor"] = "Yerel model (" + sohbet_modeli() + ")"
+    return c.get("message", {}).get("content", "")
 
 
 def hizli_guncelleme():
