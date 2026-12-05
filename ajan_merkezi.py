@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 16
+SURUM = 17
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -604,7 +604,7 @@ def ajan_dongu(ajan, gecikme):
                         break
                     _yerel.ajan = ajan["id"]
                     ajan_durum[ajan["id"]].update(durum="SIRADA", sorgu=q, kaynak=kad)
-                    olay(ajan["id"], "tarama", "%s → %s" % (kad, q))
+                    olay(ajan["id"], "tarama", "🔎 %s'de ARANIYOR: \"%s\"" % (kad, q))
                     try:
                         sonuclar = kfn(q)
                     except Exception as e:
@@ -615,12 +615,17 @@ def ajan_dongu(ajan, gecikme):
                     istatistik["incelenen"] += len(sonuclar[:15])
                     ajan_durum[ajan["id"]]["son"] = [x["baslik"][:80] for x in sonuclar[:3]]
                     ajan_durum[ajan["id"]]["inc"] = ajan_durum[ajan["id"]].get("inc", 0) + len(sonuclar[:15])
+                    uygun = 0
                     for s in sonuclar[:15]:
                         if not taze_mi(s):
                             continue
                         p = puanla(s)
                         if p >= 3 and kaydet_bulunan(ajan, s, p):
                             ajan_durum[ajan["id"]]["bulunan"] += 1
+                            uygun += 1
+                    if sonuclar:
+                        olay(ajan["id"], "tur", "   ↳ %d sonuç incelendi → %s" % (len(sonuclar[:15]),
+                             ("%d MÜŞTERİ bulundu" % uygun) if uygun else "müşteri talebi yok (reklam/haber/eski ilan)"))
                     ajan_durum[ajan["id"]]["durum"] = "SIRADA"
                     time.sleep(random.uniform(3, 8))
         ajan_durum[ajan["id"]].update(durum="DİNLENİYOR", sorgu="Sonraki tur: %d dk" % AYAR["tarama_araligi_dakika"])
