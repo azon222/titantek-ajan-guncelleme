@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 25
+SURUM = 26
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -165,6 +165,37 @@ _TANIM += [
                                                            'site:youtube.com akıllı ev kurulum fiyat']),
 ]
 AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": kp, "sorgular": sq} for i, ad, rk, kp, sq in _TANIM]
+
+# ===================== KURUMSAL FIRSAT AJANLARI =====================
+# (id, ad, renk, sinyal, onerilen hizmet, sorgular)  {b} = bolge
+_KURUMSAL = [
+    ("K_BAKIM", "Kurumsal: Elektrik Bakım İlanı", "#ff1744", "İş ilanı", "Dışarıdan elektrik bakım/arıza anlaşması (kadro yerine)",
+     ['site:kariyer.net "elektrik bakım" {b}', 'site:tr.indeed.com "elektrik bakım teknisyeni" {b}', 'site:linkedin.com/jobs "elektrik bakım" {b}',
+      'site:secretcv.com "elektrik teknisyeni" {b}', 'site:yenibiris.com "bakım teknisyeni" {b}']),
+    ("K_OTOMASYON", "Kurumsal: Otomasyon İlanı", "#f50057", "İş ilanı", "PLC/SCADA/HMI proje ve bakım hizmeti",
+     ['site:kariyer.net "otomasyon" mühendisi {b}', 'site:kariyer.net PLC {b}', 'site:tr.indeed.com "otomasyon teknisyeni" {b}',
+      'site:linkedin.com/jobs "otomasyon mühendisi" {b}', 'site:kariyer.net "bakım mühendisi" {b}']),
+    ("K_PDKS", "Kurumsal: İK / Puantaj İlanı", "#d500f9", "İş ilanı", "PDKS — kartlı personel devam ve puantaj sistemi",
+     ['site:kariyer.net "puantaj" {b}', 'site:kariyer.net "insan kaynakları" fabrika {b}', 'site:tr.indeed.com "puantaj elemanı" {b}',
+      'site:kariyer.net "personel ve idari işler" {b}']),
+    ("K_GUVENLIK", "Kurumsal: Güvenlik İlanı", "#00e5ff", "İş ilanı", "Kamera, turnike, kartlı geçiş ve plaka tanıma bariyer",
+     ['site:kariyer.net "güvenlik görevlisi" fabrika {b}', 'site:tr.indeed.com "güvenlik görevlisi" {b} fabrika', 'site:kariyer.net "kamera" teknisyeni {b}']),
+    ("K_IT", "Kurumsal: Bilgi İşlem İlanı", "#29b6f6", "İş ilanı", "Network, fiber, sunucu kabini, özel yazılım",
+     ['site:kariyer.net "bilgi işlem" {b}', 'site:kariyer.net "network" uzmanı {b}', 'site:tr.indeed.com "bilgi işlem sorumlusu" {b}']),
+    ("K_DEPO", "Kurumsal: Depo / Stok İlanı", "#84ffff", "İş ilanı", "Barkodlu stok/envanter ve tartımlı sayım yazılımı",
+     ['site:kariyer.net "depo sorumlusu" {b}', 'site:kariyer.net "stok kontrol" {b}', 'site:tr.indeed.com "depo sorumlusu" {b}']),
+    ("K_YATIRIM", "Kurumsal: Yeni Yatırım", "#ffd740", "Yatırım", "Yeni tesis paketi: elektrik tesisatı, pano, aydınlatma, kamera, PDKS, GES",
+     ['{b} yeni fabrika yatırımı', '{b} OSB temel atma töreni', '{b} fabrika kapasite artışı yatırım', '{b} yeni üretim tesisi açıldı',
+      '{b} yatırım teşvik belgesi fabrika', '{b} OSB yeni tesis inşaat']),
+    ("K_GES", "Kurumsal: GES Yatırımı", "#76ff03", "Yatırım", "Fabrika çatı GES kurulumu ve bakım",
+     ['{b} fabrika çatı GES yatırımı', '{b} OSB güneş enerjisi santrali kurulacak', '{b} sanayi çatı güneş paneli yatırım']),
+    ("K_OSB", "Kurumsal: OSB Firmaları", "#ff9100", "OSB firması", "Tanışma: katalog + ücretsiz keşif teklifi",
+     ['site:ostim.org.tr firma', 'site:ivedikosb.org.tr firma', 'Ankara Sincan 1. OSB firma listesi', 'Kahramankazan OSB firmaları',
+      'Saray OSB Ankara firmalar', 'Ankara Sanayi Odası 1. OSB üye firmalar', 'Başkent OSB firma rehberi', 'Anadolu OSB Ankara firmaları']),
+]
+KURUMSAL_AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": TURKIYE, "sorgular": sq, "kurumsal": True, "sinyal": sg, "hizmet": hz}
+                    for i, ad, rk, sg, hz, sq in _KURUMSAL]
+AJANLAR += KURUMSAL_AJANLAR
 
 # Musteri TALEBI oldugunu gosteren (1. agiz) ifadeler - en az biri sart
 TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Denizli", "Gaziantep", "Kahramanmaraş", "Kocaeli", "Ankara"]
@@ -847,6 +878,117 @@ def sorgu_yap(sablon, bolge):
     return " ".join(x for x in [" ".join(siteler), '"%s"' % konu, TALEP_OR, b, "" if siteler else HARIC_SITE] if x)
 
 
+# ---- KURUMSAL FIRSAT ISLEME ----
+KURUMSAL_F = os.path.join(BASE, "kurumsal.json")
+kurumsal = oku_json(KURUMSAL_F, [])
+_kurumsal_kuyruk = []
+_BUYUK = r"[A-ZÇĞİÖŞÜ0-9][\wÇĞİÖŞÜçğıöşü&.'\-]*"
+_EK = (r"(?:A\.?Ş\.?|AŞ|Ltd\.?\s?Şti\.?|LTD\.?\s?ŞTİ\.?|Limited|Anonim|San\.?\s?(?:ve\s)?Tic\.?(?:\s(?:A\.?Ş\.?|Ltd\.?\s?Şti\.?))?|"
+       r"Sanayi|Holding|Grup|Group|Makina|Makine|Fabrikası|Teknoloji|Otomotiv|Tekstil|Gıda|Plastik|Metal|Mobilya|Enerji|İnşaat|Lojistik|Kimya|Elektrik|Elektronik)")
+FIRMA_RE = re.compile(r"((?:" + _BUYUK + r"\s){1,4}" + _EK + r")")
+DIZIN_ALAN = ["kariyer.net", "indeed.", "linkedin.", "secretcv", "yenibiris", "facebook.", "instagram.", "youtube.", "wikipedia", "x.com", "twitter.",
+              "sikayetvar", "glassdoor", "eleman.net", "isinolsun", "bing.com", "yahoo.", "google."]
+
+
+def firma_adi_bul(baslik, ozet=""):
+    b = re.sub(r"\s*[|–-]\s*(Kariyer\.net|Indeed.*|LinkedIn|SecretCV|Yenibiris.*)\s*$", "", baslik, flags=re.I)
+    m = re.match(r"(.+?)\s+(?:hiring|işe alım yapıyor)\s", b, re.I)
+    if m:
+        return m.group(1).strip()
+    parca = [x.strip() for x in re.split(r"\s[-–|]\s", b) if x.strip()]
+    for x in parca[1:] + parca[:1]:
+        m = FIRMA_RE.search(x + " ")
+        if m:
+            return m.group(1).strip(" -|")
+    m = FIRMA_RE.search(ozet or "")
+    if m:
+        return m.group(1).strip(" -|")
+    if len(parca) >= 2 and len(parca[1]) > 3 and not re.search(r"ankara|istanbul|izmir|bursa|türkiye|konya|kocaeli|merkez", parca[1], re.I):
+        return parca[1][:70]
+    return ""
+
+
+def firma_iletisim(firma):
+    """Firma adindan web/telefon/e-posta bulur (Bing + firma sitesi)."""
+    tel, mail, web = [], [], ""
+    try:
+        _yerel.ajan = None
+        for s in kaynak_bing('"%s" iletişim' % firma)[:6]:
+            alan = urllib.parse.urlparse(s["link"]).netloc.lower()
+            if not alan or any(d in alan for d in DIZIN_ALAN):
+                continue
+            t, m = iletisim_cikar(s["baslik"] + " " + s["ozet"])
+            tel += [x for x in t if x not in tel]; mail += [x for x in m if x not in mail]
+            if not web:
+                web = "https://" + alan
+                try:
+                    sayfa = temizle(re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", http_get(s["link"], timeout=15), flags=re.S | re.I))
+                    t, m = iletisim_cikar(sayfa)
+                    tel += [x for x in t if x not in tel]; mail += [x for x in m if x not in mail]
+                except Exception:
+                    pass
+            if tel and mail:
+                break
+    except Exception:
+        pass
+    return tel[:3], mail[:3], web
+
+
+def kurumsal_eposta(f):
+    konu = "%s için %s — TİTANTEK" % (f["firma"], f["hizmet"].split(" —")[0].split(":")[0])
+    govde = ("Merhaba,\n\n%s ile ilgili %s gördük. TİTANTEK olarak Ankara merkezli; endüstriyel otomasyon (PLC/SCADA), elektrik tesisatı ve pano, "
+             "PDKS/kartlı geçiş, kamera, GES ve özel yazılım alanlarında hizmet veriyoruz.\n\nSize özel önerimiz: %s.\n\n"
+             "Uygun olursanız tesisinizde ücretsiz keşif yapıp net bir teklif sunmak isteriz.\n\nSaygılarımızla,\nTİTANTEK\n"
+             "+90 530 340 50 96 · info@titantekyapi.com.tr · titantekyapi.com.tr") % (
+        f["firma"], {"İş ilanı": "yayınladığınız ilanı", "Yatırım": "yeni yatırım haberinizi", "OSB firması": "firmanızı"}.get(f["sinyal"], "firmanızı"), f["hizmet"])
+    return konu, govde
+
+
+def kurumsal_isle(ajan, s):
+    firma = firma_adi_bul(s["baslik"], s.get("ozet", ""))
+    if not firma or len(firma) < 3:
+        inceleme_kaydet(s.get("kaynak", ""), ajan["ad"], s["baslik"], s["link"], False, "firma adı çıkarılamadı")
+        return False
+    anahtar = hashlib.md5(tr_kucuk(re.sub(r"\W+", "", firma)).encode()).hexdigest()[:16]
+    with durum_kilit:
+        mevcut = next((x for x in kurumsal if x["id"] == anahtar), None)
+        if mevcut:
+            if ajan["hizmet"] not in mevcut["hizmetler"]:
+                mevcut["hizmetler"].append(ajan["hizmet"]); mevcut["sinyaller"].append(s["baslik"][:140])
+                yaz_json(KURUMSAL_F, kurumsal)
+            return False
+        f = {"id": anahtar, "firma": firma, "sinyal": ajan["sinyal"], "hizmet": ajan["hizmet"], "hizmetler": [ajan["hizmet"]],
+             "sinyaller": [s["baslik"][:140]], "link": s["link"], "ankara": ankara_mi(s["baslik"] + " " + s.get("ozet", "")),
+             "tel": [], "mail": [], "web": "", "bulundu": time.strftime("%d.%m.%Y %H:%M"), "t": time.time(), "durum": "yeni"}
+        kurumsal.insert(0, f)
+        del kurumsal[3000:]
+        yaz_json(KURUMSAL_F, kurumsal)
+        _kurumsal_kuyruk.append(anahtar)
+    inceleme_kaydet(s.get("kaynak", ""), ajan["ad"], s["baslik"], s["link"], True, "KURUMSAL FIRSAT ✔ " + firma)
+    olay(ajan["id"], "bulundu", "🏢 Kurumsal fırsat: %s — %s" % (firma, ajan["hizmet"]))
+    return True
+
+
+def kurumsal_iletisim_dongu():
+    while True:
+        time.sleep(8)
+        if not _kurumsal_kuyruk or not calisiyor["aktif"]:
+            continue
+        anahtar = _kurumsal_kuyruk.pop(0)
+        f = next((x for x in kurumsal if x["id"] == anahtar), None)
+        if not f:
+            continue
+        tel, mail, web = firma_iletisim(f["firma"])
+        with durum_kilit:
+            f.update(tel=tel, mail=mail, web=web)
+            f["eposta_konu"], f["eposta"] = kurumsal_eposta(f)
+            yaz_json(KURUMSAL_F, kurumsal)
+        if tel or mail:
+            olay("SISTEM", "iletisim", json.dumps({"firma": f["firma"], "telefon": tel, "eposta": mail, "baslik": "Kurumsal: " + f["firma"]}, ensure_ascii=False))
+            threading.Thread(target=telefona_gonder, daemon=True, args=("[Kurumsal firsat] " + f["firma"],
+                             f["hizmet"] + ("\nTel: " + ", ".join(tel) if tel else "") + ("\nMail: " + ", ".join(mail) if mail else ""), web or f["link"])).start()
+
+
 def ajan_dongu(ajan, gecikme):
     time.sleep(gecikme)
     while True:
@@ -859,8 +1001,8 @@ def ajan_dongu(ajan, gecikme):
         tur_bolge = ["Ankara", random.choice(["Türkiye"] + diger)]
         for sablon in ajan["sorgular"]:
             for b in tur_bolge if "{b}" in sablon else [""]:
-                q = sorgu_yap(sablon, b)
-                for kad, kfn in kaynak_sec(2):
+                q = sablon.replace("{b}", b if b != "Türkiye" else "").strip() if ajan.get("kurumsal") else sorgu_yap(sablon, b)
+                for kad, kfn in (KAYNAKLAR[:1] + kaynak_sec(1) if ajan.get("kurumsal") else kaynak_sec(2)):
                     if not calisiyor["aktif"]:
                         break
                     _yerel.ajan = ajan["id"]
@@ -879,6 +1021,16 @@ def ajan_dongu(ajan, gecikme):
                     ajan_durum[ajan["id"]]["son"] = [x["baslik"][:80] for x in sonuclar[:3]]
                     ajan_durum[ajan["id"]]["inc"] = ajan_durum[ajan["id"]].get("inc", 0) + len(sonuclar[:15])
                     uygun = 0
+                    if ajan.get("kurumsal"):
+                        for s in sonuclar[:15]:
+                            if kurumsal_isle(ajan, s):
+                                ajan_durum[ajan["id"]]["bulunan"] += 1
+                                uygun += 1
+                        if sonuclar:
+                            olay(ajan["id"], "tur", "   ↳ %d sonuç → %d yeni kurumsal fırsat" % (len(sonuclar[:15]), uygun))
+                        ajan_durum[ajan["id"]]["durum"] = "SIRADA"
+                        time.sleep(random.uniform(3, 8))
+                        continue
                     for s in sonuclar[:15]:
                         if not taze_mi(s):
                             inceleme_kaydet(kad, ajan["ad"], s["baslik"], s["link"], False, "eski tarihli")
@@ -951,7 +1103,7 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                 yeni = [o for o in olaylar if o["t"] > son]
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
-                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "uzak": dict(uzak, sifre=AYAR.get("uzak_sifre") if not self.uzaktan_mi() else "", kanal=AYAR.get("link_kanali") if not self.uzaktan_mi() else ""), "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "kurumsal_sayi": sum(1 for f in kurumsal if f.get("durum") == "yeni"), "uzak": dict(uzak, sifre=AYAR.get("uzak_sifre") if not self.uzaktan_mi() else "", kanal=AYAR.get("link_kanali") if not self.uzaktan_mi() else ""), "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
                                          "kaynaklar": {k: {"basari": v["basari"], "acik": time.time() >= v["kapali_kadar"]} for k, v in kaynak_saglik.items()}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
                                          "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
@@ -961,6 +1113,9 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
         if p.path in ("/sonuclar", "/sonuclar.html"):
             import arayuz
             return self.gonder(200, getattr(arayuz, "SONUCLAR", "<h1>Sayfa yok</h1>").encode("utf-8"), "text/html; charset=utf-8")
+        if p.path == "/api/kurumsal":
+            with durum_kilit:
+                return self.gonder(200, kurumsal[:800])
         if p.path == "/api/gruplar":
             with durum_kilit:
                 return self.gonder(200, gruplar)
@@ -1044,6 +1199,12 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                         zeka_ogren(x, kotu=x["yoksay"])
                         model_ogret(x.get("baslik", "") + " " + x.get("ozet", ""), musteri=not x["yoksay"])
                 yaz_json(BULUNAN_F, bulunanlar)
+        elif self.path == "/api/kurumsal_durum":
+            with durum_kilit:
+                for f in kurumsal:
+                    if f["id"] == veri.get("id"):
+                        f["durum"] = veri.get("durum", "yeni")
+                yaz_json(KURUMSAL_F, kurumsal)
         elif self.path == "/api/sil":
             with durum_kilit:
                 silinen = [x for x in bulunanlar if x["id"] == veri.get("id")]
@@ -1662,6 +1823,11 @@ def eski_kayitlari_temizle():
 
 def main():
     threading.Thread(target=uzak_erisim_dongu, daemon=True).start()
+    threading.Thread(target=kurumsal_iletisim_dongu, daemon=True).start()
+    with durum_kilit:
+        for f in kurumsal:
+            if not f.get("web") and not f.get("tel") and not f.get("mail") and f.get("durum") != "yoksay":
+                _kurumsal_kuyruk.append(f["id"])
     eski_kayitlari_temizle()
     with durum_kilit:
         for x in bulunanlar:
