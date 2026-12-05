@@ -1,0 +1,784 @@
+# -*- coding: utf-8 -*-
+"""TITANTEK AJAN MERKEZI - Kahramankazan Ihtiyac Tarama Sistemi"""
+import json, os, sys, time, threading, random, re, html, hashlib, webbrowser, shutil, subprocess
+import urllib.request, urllib.parse, xml.etree.ElementTree as ET
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+BASE = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+if os.path.basename(BASE).lower() == "guncel":   # guncellemeden yuklendiyse veriler ana klasorde
+    BASE = os.path.dirname(BASE)
+RES = getattr(sys, "_MEIPASS", BASE)
+WEB = os.path.join(RES, "web")
+AYAR_F = os.path.join(BASE, "ayarlar.json")
+BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
+PORT = 8765
+SURUM = 2
+
+VARSAYILAN_AYAR = {
+    "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
+    "telefon_bildirim_kanali": "titantek-ajan-" + hashlib.md5(str(time.time()).encode()).hexdigest()[:8],
+    "tarama_araligi_dakika": 10,
+    "sadece_son_gun": 1,
+    "ses": True,
+    "otomatik_katil": True,
+    "gunluk_katilma_limiti": 3,
+}
+
+# BIREYSEL MUSTERI (sahis) ilanlari - sadece BUGUN, sadece ILETISIM BILGISI OLANLAR.
+# Kurumsal, resmi kanal, belediye, ihale, EKAP, is ilani -> elenir.
+TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Denizli", "Gaziantep", "Kahramanmaraş",
+           "Kocaeli", "Ankara", "Antalya", "Adana", "Eskişehir", "Manisa", "Tekirdağ", "Samsun", "Trabzon"]
+ANKARA = None  # None = ayarlardaki bolge (Kahramankazan / Ankara)
+
+# (id, ad, renk, kapsam, sorgular)  kapsam: ANKARA veya TURKIYE
+_TANIM = [
+    # --- ELEKTRIK & ENERJI (Kahramankazan/Ankara) ---
+    ("ELEKTRIKCI", "Elektrikçi Arayan", "#ff2a2a", ANKARA, ['{b} elektrikçi arıyorum', '{b} acil elektrikçi lazım', 'Ankara elektrikçi tavsiye eder misiniz {b}']),
+    ("TESISAT", "Ev Tesisatı", "#ff5a1f", ANKARA, ['{b} ev elektrik tesisatı yaptırmak istiyorum', '{b} tesisat yenilemek istiyorum usta']),
+    ("ARIZA", "Arıza Avcısı", "#ff8a00", ANKARA, ['{b} elektrik arızası usta lazım', '{b} sigorta atıyor elektrikçi', '{b} kaçak akım arıza usta arıyorum']),
+    ("PANO", "Pano Montajı", "#ffb000", ANKARA, ['{b} sigorta kutusu pano değiştirmek istiyorum', '{b} elektrik panosu yaptırmak istiyorum']),
+    ("AYDINLATMA", "Aydınlatma", "#ffd84a", ANKARA, ['{b} bahçe aydınlatma yaptırmak istiyorum', '{b} led aydınlatma montaj usta arıyorum', '{b} dükkan aydınlatma yaptırmak']),
+    ("KABLO", "Kablo & Tava", "#ffe082", ANKARA, ['{b} kablo tavası montajı yaptırmak', '{b} trifaze elektrik çektirmek istiyorum', '{b} atölye kablo çekimi usta']),
+    ("ENERJI", "Enerji İzleme", "#c6ff00", TURKIYE, ['{b} enerji izleme sistemi kurdurmak istiyorum', '{b} elektrik tüketimi takip sistemi arıyorum']),
+    ("GES", "GES / Güneş", "#7dff4a", ANKARA, ['{b} güneş paneli kurdurmak istiyorum', '{b} bağ evi güneş enerjisi kurulum', '{b} çatı GES ev teklif istiyorum']),
+    ("ZEMIN", "Epoksi Zemin", "#c0c0c0", ANKARA, ['{b} epoksi zemin yaptırmak istiyorum', '{b} garaj zemin kaplama usta arıyorum', '{b} beton silim yaptırmak istiyorum']),
+    # --- ENDUSTRIYEL OTOMASYON (TUM TURKIYE) ---
+    ("PLC", "PLC Programlama", "#ff1744", TURKIYE, ['{b} PLC programlayacak kişi arıyorum', '{b} PLC programcı lazım acil', '{b} Siemens PLC programı yazdırmak istiyorum']),
+    ("HMI", "HMI Ekran", "#ff4081", TURKIYE, ['{b} HMI ekran tasarımı yaptırmak', '{b} operatör paneli programlama arıyorum']),
+    # --- SCADA EKIBI (guclendirilmis) ---
+    ("SCADA", "SCADA Sistemleri", "#f50057", TURKIYE, ['{b} SCADA yazılımı yaptırmak istiyorum', '{b} SCADA sistemi kurdurmak istiyorum', '{b} SCADA yazacak kişi arıyorum']),
+    ("SCADA_URETIM", "SCADA Üretim Takip", "#ff2e63", TURKIYE, ['{b} üretim takip sistemi arıyorum fabrika', '{b} OEE makine verimlilik takibi yaptırmak',
+                                                                '{b} makine duruş takip ekranı', '{b} üretim sayacı ekranı yaptırmak']),
+    ("SCADA_UZAK", "SCADA Uzaktan İzleme", "#ff5c8a", TURKIYE, ['{b} uzaktan izleme sistemi yaptırmak tesis', '{b} telefondan makine takibi yaptırmak',
+                                                               '{b} tank seviye uzaktan izleme', '{b} sıcaklık takip alarm sistemi kurdurmak']),
+    ("SCADA_SU", "SCADA Su & Pompa", "#00bfa5", TURKIYE, ['{b} pompa istasyonu otomasyon SCADA', '{b} kuyu pompası uzaktan kontrol yaptırmak',
+                                                         '{b} arıtma tesisi otomasyon arıyorum', '{b} sulama pompası otomasyon']),
+    ("SCADA_ENERJI", "SCADA Enerji", "#ffea00", TURKIYE, ['{b} enerji analizörü SCADA takip', '{b} trafo jeneratör uzaktan izleme', '{b} GES izleme SCADA yaptırmak']),
+    ("SCADA_REV", "SCADA Güncelleme & Arıza", "#ff8a80", TURKIYE, ['{b} WinCC proje güncelleme arıyorum', '{b} mevcut SCADA arıza destek',
+                                                                  '{b} eski SCADA bilgisayarı değişim', '{b} SCADA yazılımı çöktü destek']),
+    ("SCADA_FORUM", "SCADA Forum Gözcüsü", "#ffcdd2", TURKIYE, ['site:elektrikport.com SCADA yaptırmak', 'site:donanimhaber.com PLC SCADA proje yaptırmak',
+                                                               'site:sahibinden.com PLC programlama', 'site:r10.net SCADA yazılım', 'site:r10.net PLC programcı']),
+    ("MAKINE", "Sıfırdan Makine Otomasyonu", "#d50000", TURKIYE, ['{b} makine otomasyonu yaptırmak istiyorum', '{b} özel makine yaptırmak istiyorum otomasyon']),
+    ("REVIZYON", "Makine Revizyonu", "#ff6e40", TURKIYE, ['{b} eski makine revizyon usta arıyorum', '{b} makine modernizasyon yaptırmak', '{b} makine elektrik arızası usta arıyorum']),
+    ("AHSAP", "Ahşap Makineleri", "#a1887f", TURKIYE, ['{b} ahşap makinesi otomasyon', '{b} CNC ebatlama makinesi arıza usta', '{b} mobilya makinesi elektrik arıza']),
+    ("FABRIKA", "Fabrika Otomasyonu", "#ff3d00", TURKIYE, ['{b} fabrika otomasyon firması arıyorum', '{b} üretim hattı otomasyon yaptırmak']),
+    ("KONVEYOR", "Konveyör", "#ff9e80", TURKIYE, ['{b} konveyör yaptırmak istiyorum', '{b} bant konveyör otomasyon arıyorum']),
+    ("ROLE", "Zaman Röleleri", "#ffab40", TURKIYE, ['{b} zaman rölesi pano usta lazım', '{b} zamanlayıcı otomasyon panosu yaptırmak']),
+    ("TARTIM", "Tartım & Adet Sayma", "#ffd180", TURKIYE, ['{b} kantar tartım sistemi arıyorum', '{b} tartarak adet sayma sistemi', '{b} terazi ile parça sayım programı']),
+    # --- YAZILIM & YAPAY ZEKA (TUM TURKIYE) ---
+    ("MASAUSTU", "Masaüstü Yazılım", "#40c4ff", TURKIYE, ['{b} masaüstü program yazdırmak istiyorum', '{b} özel yazılım yaptırmak istiyorum işletme']),
+    ("WEB", "Web Yazılım", "#00b0ff", TURKIYE, ['{b} web yazılım yaptırmak istiyorum', '{b} web tabanlı program yaptırmak']),
+    ("MOBIL", "Mobil Uygulama", "#0091ea", TURKIYE, ['{b} mobil uygulama yaptırmak istiyorum', '{b} android uygulama yazdırmak istiyorum']),
+    ("YAPAYZEKA", "Yapay Zekâ Ajanları", "#18ffff", TURKIYE, ['{b} yapay zeka asistanı yaptırmak istiyorum', '{b} yapay zeka otomasyonu işletme', '{b} sesli asistan yaptırmak']),
+    ("STOK", "Stok & Envanter", "#84ffff", TURKIYE, ['{b} stok takip programı yaptırmak istiyorum', '{b} envanter programı arıyorum küçük işletme']),
+    ("SUNUCU", "Merkezi Cihaz Yönetimi", "#4fc3f7", TURKIYE, ['{b} sunucu tabanlı cihaz yönetimi', '{b} uzaktan cihaz kontrol yazılımı yaptırmak']),
+    # --- GUVENLIK & PERSONEL ---
+    ("KAMERA", "CCTV / IP Kamera", "#00e5ff", ANKARA, ['{b} güvenlik kamerası taktırmak istiyorum', '{b} kamera kurulumu yapan arıyorum']),
+    ("ALARM", "Alarm Sistemleri", "#26c6da", ANKARA, ['{b} alarm sistemi kurdurmak istiyorum', '{b} hırsız alarmı taktırmak']),
+    ("KARTLI", "Kartlı Kapı Geçiş", "#b06bff", ANKARA, ['{b} kartlı kapı sistemi apartman', '{b} turnike kartlı geçiş arıyorum', '{b} otomatik bahçe kapısı motoru taktırmak']),
+    # --- PDKS ARASTIRMA EKIBI (TUM TURKIYE) ---
+    ("PDKS1", "PDKS Araştırmacı 1", "#e040fb", TURKIYE, ['{b} PDKS sistemi önerisi', '{b} personel takip sistemi tavsiye', '{b} mesai takip cihazı arıyorum']),
+    ("PDKS2", "PDKS Araştırmacı 2", "#d500f9", TURKIYE, ['{b} kartlı giriş çıkış sistemi arıyorum', '{b} parmak izi mesai cihazı öneri', '{b} personel devam kontrol sistemi fiyat']),
+    ("PDKS3", "PDKS Araştırmacı 3", "#aa00ff", TURKIYE, ['{b} işçi giriş çıkış takibi nasıl yapılır', '{b} puantaj sistemi arıyorum fabrika', '{b} yüz tanıma personel takip öneri']),
+    # --- AKILLI YASAM (TUM TURKIYE) ---
+    ("AKILLIEV", "Akıllı Ev", "#ce93d8", TURKIYE, ['{b} akıllı ev sistemi kurdurmak istiyorum', '{b} akıllı ev otomasyonu fiyat', '{b} evimi akıllı ev yapmak istiyorum']),
+    ("AKILLIEV2", "Akıllı Ev Aydınlatma/Priz", "#ba68c8", TURKIYE, ['{b} akıllı priz akıllı anahtar kurulum', '{b} telefondan kontrol ışık sistemi yaptırmak', '{b} akıllı perde motoru taktırmak']),
+    ("VILLA", "Villa Otomasyonu", "#9c27b0", TURKIYE, ['{b} villa otomasyonu yaptırmak istiyorum', '{b} villa akıllı ev sistemi']),
+    ("SERA", "Sera Otomasyonu", "#66bb6a", TURKIYE, ['{b} sera otomasyonu kurdurmak', '{b} sera sulama otomasyon arıyorum', '{b} sera ısıtma kontrol sistemi']),
+    ("SIGINAK", "Sığınak Otomasyonu", "#8d6e63", TURKIYE, ['{b} sığınak havalandırma otomasyon', '{b} sığınak yaptırmak elektrik sistemi']),
+    ("ISITMA", "Isıtma & Havalandırma", "#ff7043", TURKIYE, ['{b} havalandırma otomasyonu yaptırmak', '{b} kümes ahır havalandırma otomasyon', '{b} ısıtma kontrol paneli yaptırmak']),
+    # --- NETWORK & HABERLESME ---
+    ("NETWORK", "Network Altyapı", "#29b6f6", ANKARA, ['{b} internet altyapı kablolama usta arıyorum', '{b} ağ kablosu çekecek usta']),
+    ("FIBER", "Fiber Optik", "#03a9f4", ANKARA, ['{b} fiber optik çektirmek istiyorum', '{b} fiber kablo ek yapacak usta']),
+    ("KABINET", "Sunucu & Kabinet", "#0288d1", ANKARA, ['{b} sunucu odası kabinet kurulum', '{b} rack kabin kurulumu']),
+    ("IOT", "IoT / M2M", "#4dd0e1", TURKIYE, ['{b} uzaktan cihaz takip IoT yaptırmak', '{b} M2M uzaktan izleme sistemi']),
+    # --- ELEKTRONIK & URUN ---
+    ("GOMULU", "Gömülü Sistem", "#aed581", TURKIYE, ['{b} gömülü yazılım programlayacak kişi arıyorum', '{b} Arduino projesi yaptırmak istiyorum']),
+    ("CIHAZ", "Elektronik Cihaz Geliştirme", "#9ccc65", TURKIYE, ['{b} elektronik kart tasarımı yaptırmak', '{b} prototip cihaz geliştirme arıyorum']),
+    # --- SOSYAL / FORUM ---
+    ("FORUM", "Forum & Sosyal", "#ffffff", ANKARA, ['site:sahibinden.com {b} elektrikçi arıyorum', 'site:donanimhaber.com elektrikçi Ankara',
+                                                    'site:eksisozluk.com Ankara elektrikçi tavsiye', 'site:facebook.com {b} elektrikçi arıyorum',
+                                                    'site:instagram.com {b} elektrikçi', 'site:x.com {b} elektrikçi']),
+]
+AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": kp, "sorgular": sq} for i, ad, rk, kp, sq in _TANIM]
+
+# Musteri TALEBI oldugunu gosteren (1. agiz) ifadeler - en az biri sart
+TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Denizli", "Gaziantep", "Kahramanmaraş", "Kocaeli", "Ankara"]
+
+TALEP_KELIME = ["arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "kurdurmak istiyorum", "taktırmak", "çektirmek",
+                "tavsiye eder", "önerebilir", "bilen var mı", "kim yapar", "yardım", "acil", "ihtiyacım", "fiyat alabilir",
+                "teklif istiyorum", "bakar mısınız", "ulaşabilir", "arayabilir", "usta lazım", "değiştirmek istiyorum"]
+BRANS_KELIME = ["wincc", "tia portal", "oee", "uzaktan izleme", "tank seviye", "pompa", "arıtma", "duruş", "üretim takip",
+                "sayaç", "sıcaklık takip", "analizör", "modbus", "profinet", "konveyör", "makine", "cnc", "hmi", "scada", "röle", "tartım", "kantar", "yazılım", "program", "uygulama",
+                "yapay zeka", "stok", "envanter", "fiber", "internet", "modem", "sunucu", "kabinet", "iot", "villa", "sera",
+                "sığınak", "havalandırma", "ısıtma", "kümes", "elektronik", "kart tasarım", "gömülü", "arduino", "prototip",
+                "enerji izleme", "cctv", "pdks", "kablo tavası", "elektrik", "usta", "sigorta", "priz", "kablo", "tesisat", "aydınlatma", "avize", "led", "kamera", "alarm",
+                "güneş", "panel", "ges", "inverter", "epoksi", "zemin", "silim", "pano", "trifaze", "otomasyon", "plc",
+                "kapı motoru", "turnike", "kartlı", "akıllı ev", "arıza", "kaçak akım", "şalter", "jeneratör", "uydu", "network"]
+IHTIYAC_KELIME = TALEP_KELIME + ["elektrik", "usta", "arıza", "kamera", "panel", "tesisat", "zemin", "sigorta", "aydınlatma"]
+# Kurumsal / resmi / ihale / is ilani -> elenir
+HARIC = ["ihale", "ilan.gov.tr", "ekap", "kik.gov", "resmi gazete", "belediye", "valilik", "müdürlüğü", "bakanlığı",
+         ".gov.tr", ".bel.tr", "açık artırma", "icra", "a.ş.", "ltd. şti", "ltd.şti", "san. ve tic", "osb",
+         "kariyer.net", "indeed", "linkedin.com/jobs", "eleman alınacak", "personel alımı", "iş ilanı", "maaş",
+         "hizmetinizdeyiz", "firmamız", "7/24 hizmet", "kurumsal"]
+
+durum_kilit = threading.Lock()
+olaylar = []          # canli akis
+ajan_durum = {}       # ajan id -> {durum, sorgu, sayac}
+bulunanlar = []
+istatistik = {"tarama": 0, "bulunan": 0, "incelenen": 0, "baslangic": time.time()}
+calisiyor = {"aktif": True}
+
+
+def oku_json(f, v):
+    try:
+        with open(f, "r", encoding="utf-8") as h:
+            return json.load(h)
+    except Exception:
+        return v
+
+
+def yaz_json(f, d):
+    tmp = f + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as h:
+        json.dump(d, h, ensure_ascii=False, indent=1)
+    os.replace(tmp, f)
+
+
+AYAR = oku_json(AYAR_F, None)
+if not AYAR:
+    AYAR = dict(VARSAYILAN_AYAR)
+    yaz_json(AYAR_F, AYAR)
+for k, v in VARSAYILAN_AYAR.items():
+    AYAR.setdefault(k, v)
+bulunanlar = oku_json(BULUNAN_F, [])
+istatistik["bulunan"] = len(bulunanlar)
+
+
+def olay(ajan, tip, metin):
+    with durum_kilit:
+        olaylar.append({"t": time.time(), "ajan": ajan, "tip": tip, "metin": metin})
+        del olaylar[:-300]
+
+
+def http_get(url, timeout=20):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
+        "Accept-Language": "tr-TR,tr;q=0.9"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def temizle(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+
+def kaynak_google_haber(q):
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+        {"q": q + " when:%dd" % max(1, int(AYAR["sadece_son_gun"])), "hl": "tr", "gl": "TR", "ceid": "TR:tr"})
+    out = []
+    for it in ET.fromstring(http_get(url)).iter("item"):
+        out.append({"baslik": temizle(it.findtext("title")), "link": it.findtext("link") or "",
+                    "ozet": temizle(it.findtext("description"))[:300], "kaynak": "Google Haberler",
+                    "tarih": it.findtext("pubDate") or ""})
+    return out
+
+
+def kaynak_bing(q):
+    url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR["sadece_son_gun"])))})
+    out = []
+    for it in ET.fromstring(http_get(url)).iter("item"):
+        out.append({"baslik": temizle(it.findtext("title")), "link": it.findtext("link") or "",
+                    "ozet": temizle(it.findtext("description"))[:300], "kaynak": "Bing",
+                    "tarih": it.findtext("pubDate") or ""})
+    return out
+
+
+def kaynak_ddg(q):
+    h = http_get("https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q, "kl": "tr-tr", "df": "d" if int(AYAR["sadece_son_gun"]) <= 1 else "w"}))
+    out = []
+    for m in re.finditer(r'class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', h, re.S):
+        link = m.group(1)
+        if "uddg=" in link:
+            link = urllib.parse.unquote(link.split("uddg=")[1].split("&")[0])
+        out.append({"baslik": temizle(m.group(2)), "link": link, "ozet": temizle(m.group(3))[:300],
+                    "kaynak": "DuckDuckGo", "tarih": ""})
+    return out
+
+
+KAYNAKLAR = [("Bing", kaynak_bing)]  # Google Haberler ve DuckDuckGo otomatik aramayi engelliyor
+
+
+from email.utils import parsedate_to_datetime
+import datetime
+
+
+def taze_mi(s):
+    """Tarihi belli olanlarda sadece son X gun; tarihi olmayanlar (zaten tarih filtreli aramadan gelir) kabul."""
+    if not s.get("tarih"):
+        return True
+    try:
+        t = parsedate_to_datetime(s["tarih"])
+        s["tarih_iso"] = t.timestamp()
+        return (time.time() - t.timestamp()) <= int(AYAR["sadece_son_gun"]) * 86400 + 3600
+    except Exception:
+        return True
+
+
+def ankara_mi(metin):
+    m = metin.lower()
+    return any(k in m for k in ["ankara", "kahramankazan", "kazan", "saray", "sincan", "etimesgut", "yenimahalle", "keçiören",
+                                "çankaya", "pursaklar", "mamak", "gölbaşı", "altındağ", "polatlı", "temelli", "ostim", "ivedik"])
+
+
+def puanla(sonuc):
+    metin = (sonuc["baslik"] + " " + sonuc["ozet"] + " " + sonuc.get("link", "")).lower()
+    if any(h in metin for h in HARIC):
+        return -1
+    if not any(t in metin for t in TALEP_KELIME):
+        return -1
+    p = 0
+    for b in AYAR["bolge"]:
+        if b.lower() in metin:
+            p += 3 if b.lower() != "ankara" else 1
+    for k in IHTIYAC_KELIME:
+        if k in metin:
+            p += 1
+    return p
+
+
+def telefona_gonder(baslik, metin, link):
+    kanal = AYAR.get("telefon_bildirim_kanali")
+    if not kanal:
+        return
+    try:
+        req = urllib.request.Request("https://ntfy.sh/" + urllib.parse.quote(kanal), data=metin.encode("utf-8"),
+                                     headers={"Title": baslik.encode("utf-8").decode("latin-1", "ignore") or "TITANTEK",
+                                              "Click": link, "Tags": "rotating_light", "Priority": "high"})
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as e:
+        olay("SISTEM", "hata", "Telefon bildirimi gitmedi: %s" % e)
+
+
+gorulen = set()
+
+
+def kaydet_bulunan(ajan, s, puan):
+    anahtar = hashlib.md5((s["link"] or s["baslik"]).encode()).hexdigest()
+    with durum_kilit:
+        if anahtar in gorulen or any(x["id"] == anahtar for x in bulunanlar):
+            return False
+        gorulen.add(anahtar)
+    tel, mail, kim = iletisim_getir(s)
+    if not tel and not mail:
+        olay(ajan["id"], "tarama", "İletişim yok, atlandı: " + s["baslik"][:60])
+        return False
+    with durum_kilit:
+        kayit = dict(s, id=anahtar, ajan=ajan["id"], ajan_ad=ajan["ad"], puan=puan, firma=kim, telefon=tel, eposta=mail,
+                     ankara=ankara_mi(s["baslik"] + " " + s["ozet"] + " " + s.get("link", "")),
+                     bulundu=time.strftime("%d.%m.%Y %H:%M"), okundu=False)
+        bulunanlar.insert(0, kayit)
+        del bulunanlar[2000:]
+        istatistik["bulunan"] = len(bulunanlar)
+        yaz_json(BULUNAN_F, bulunanlar)
+    olay(ajan["id"], "bulundu", s["baslik"])
+    olay(ajan["id"], "iletisim", json.dumps({"id": anahtar, "firma": kim, "telefon": tel, "eposta": mail, "baslik": s["baslik"],
+                                             "ozet": s["ozet"], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"]}, ensure_ascii=False))
+    ek = ("\nKisi: " + kim if kim else "") + ("\nTel: " + ", ".join(tel) if tel else "") + ("\nMail: " + ", ".join(mail) if mail else "")
+    threading.Thread(target=telefona_gonder, daemon=True,
+                     args=("[" + ajan["ad"] + "] Yeni musteri", s["baslik"] + ek, s["link"])).start()
+    return True
+
+
+TEL_RE = re.compile(r"(?:\+?90[\s\-.]?)?\(?0?\s?([2-5]\d{2})\)?[\s\-.]?(\d{3})[\s\-.]?(\d{2})[\s\-.]?(\d{2})(?!\d)")
+MAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.(?:com|net|org|gov|edu|bel|av|k12)(?:\.tr)?\b|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.tr\b")
+
+
+def iletisim_cikar(metin):
+    tel, mail = [], []
+    for m in TEL_RE.finditer(metin):
+        t = "0%s %s %s %s" % m.groups()
+        if t not in tel and not t.startswith("0444"):
+            tel.append(t)
+    for m in MAIL_RE.finditer(metin):
+        e = m.group(0).lower()
+        if e not in mail and not e.endswith((".png", ".jpg")) and "example" not in e and "sentry" not in e:
+            mail.append(e)
+    return tel[:3], mail[:3]
+
+
+def iletisim_getir(s):
+    """Ilan metni + ilan sayfasindan telefon/e-posta. Sayfanin alt bilgisindeki site telefonlarini almamak icin
+    once ilan metnine, sonra sayfanin icerik kismina bakar."""
+    tel, mail = iletisim_cikar(s["baslik"] + " " + s["ozet"])
+    kim = ""
+    if (not tel and not mail) and s.get("link"):
+        try:
+            sayfa = http_get(s["link"], timeout=20)
+            sayfa = re.sub(r"<(script|style|footer|header|nav)[^>]*>.*?</\1>", " ", sayfa, flags=re.S | re.I)
+            duz = temizle(sayfa)
+            # ilanla ilgili kisim: talep kelimesinin gectigi yerin cevresi
+            parcalar = [duz[max(0, m.start() - 600): m.end() + 900] for m in re.finditer("|".join(map(re.escape, TALEP_KELIME)), duz.lower())][:5]
+            tel, mail = iletisim_cikar(" ".join(parcalar))
+        except Exception:
+            pass
+    m = re.search(r"(?:Ad Soyad|İsim|Adı|Yetkili)\s*[:\-]\s*([A-ZÇĞİÖŞÜ][a-zçğıöşü]+(?: [A-ZÇĞİÖŞÜ][a-zçğıöşü]+)?)", s["baslik"] + " " + s["ozet"])
+    if m:
+        kim = m.group(1)
+    return tel, mail, kim
+
+
+DIS_AJAN = {"FACEBOOK": "Facebook Grup Gözcüsü", "INSTAGRAM": "Instagram Gözcüsü", "WHATSAPP": "WhatsApp Grup Gözcüsü"}
+
+
+WA_GONDEREN = re.compile(r"^\[[^\]]*\]\s*([^:]{2,40}):")
+
+
+def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
+    """Tarayici eklentisinden gelen paylasim/mesaj. Sadece talep + iletisim varsa kaydedilir."""
+    kaynak = kaynak.upper()
+    ajan = {"id": kaynak, "ad": DIS_AJAN.get(kaynak, kaynak)}
+    duz = re.sub(r"\s+", " ", metin or "").strip()
+    kucuk = duz.lower()
+    istatistik["incelenen"] += 1
+    if not any(t in kucuk for t in TALEP_KELIME) or any(h in kucuk for h in HARIC):
+        return False
+    if not any(k in kucuk for k in BRANS_KELIME):
+        return False
+    tel, mail = iletisim_cikar(duz)
+    kim = (yazar or "").strip()
+    if kaynak == "WHATSAPP" and not kim:
+        m = WA_GONDEREN.match(duz)
+        if m:
+            kim = m.group(1).strip()
+    if kim and re.sub(r"\D", "", kim).__len__() >= 10:   # gonderen kayitli degilse WhatsApp numarasini gosterir
+        t, _ = iletisim_cikar(kim)
+        tel = tel or t
+        kim = ""
+    if not tel and not mail and not (kim and (kaynak == "WHATSAPP" or profil)):
+        return False
+    anahtar = hashlib.md5((kaynak + duz[:200]).encode()).hexdigest()
+    with durum_kilit:
+        if any(x["id"] == anahtar for x in bulunanlar):
+            return False
+        kayit = {"id": anahtar, "baslik": (grup + ": " if grup else "") + duz[:110], "ozet": duz[:400], "link": link or "",
+                 "kaynak": DIS_AJAN.get(kaynak, kaynak), "tarih": "", "tarih_iso": time.time(), "ajan": kaynak,
+                 "ajan_ad": ajan["ad"], "puan": 9, "firma": kim, "profil": profil or "", "telefon": tel, "eposta": mail, "ankara": ankara_mi(duz + " " + (grup or "")),
+                 "bulundu": time.strftime("%d.%m.%Y %H:%M"), "okundu": False}
+        bulunanlar.insert(0, kayit)
+        istatistik["bulunan"] = len(bulunanlar)
+        yaz_json(BULUNAN_F, bulunanlar)
+    if kaynak in ajan_durum:
+        ajan_durum[kaynak]["bulunan"] += 1
+    olay(kaynak, "bulundu", kayit["baslik"])
+    olay(kaynak, "iletisim", json.dumps({"id": anahtar, "firma": kim, "profil": profil or "", "kanal": kaynak, "telefon": tel, "eposta": mail, "baslik": kayit["baslik"],
+                                         "ozet": duz[:400], "ankara": kayit["ankara"], "ajan_ad": ajan["ad"]}, ensure_ascii=False))
+    threading.Thread(target=telefona_gonder, daemon=True,
+                     args=("[" + ajan["ad"] + "] Yeni musteri", duz[:250] + ("\nKisi: " + kim if kim else "") + ("\nTel: " + ", ".join(tel) if tel else "") + ("\nProfil: " + profil if profil else ""), link or "https://web.whatsapp.com")).start()
+    return True
+
+
+# ---- Grup bulucu: katilinacak WhatsApp / Facebook gruplarini bulur (katilmayi kullanici yapar) ----
+GRUP_F = os.path.join(BASE, "gruplar.json")
+gruplar = oku_json(GRUP_F, [])
+GRUP_SORGU = ['"chat.whatsapp.com" otomasyon', '"chat.whatsapp.com" PLC', '"chat.whatsapp.com" elektrik elektronik',
+              '"chat.whatsapp.com" epoksi zemin', '"chat.whatsapp.com" sanayiciler', '"chat.whatsapp.com" fabrika',
+              '"chat.whatsapp.com" yazılım', '"chat.whatsapp.com" insan kaynakları', '"chat.whatsapp.com" Ankara esnaf',
+              'otomasyon PLC whatsapp grubu', 'PLC SCADA whatsapp grubu katıl', 'elektrik otomasyon facebook grubu',
+              'site:facebook.com/groups otomasyon PLC', 'site:facebook.com/groups SCADA', 'site:facebook.com/groups epoksi zemin',
+              'site:facebook.com/groups zemin kaplama ustaları', 'site:facebook.com/groups yazılım iş ilanları freelance',
+              'site:facebook.com/groups insan kaynakları uzmanları', 'site:facebook.com/groups fabrika sahipleri',
+              'site:facebook.com/groups sanayiciler', 'site:facebook.com/groups OSB', 'site:facebook.com/groups akıllı ev',
+              'site:facebook.com/groups Ankara usta arıyorum', 'site:facebook.com/groups Kahramankazan',
+              'site:facebook.com/groups elektrikçiler', 'site:facebook.com/groups güneş enerjisi GES']
+WA_RE = re.compile(r"https?://chat\.whatsapp\.com/(?:invite/)?[A-Za-z0-9]{18,30}")
+FB_RE = re.compile(r"https?://(?:www\.|m\.)?facebook\.com/groups/[A-Za-z0-9._\-]+")
+
+
+def grup_ekle(tur, link, ad):
+    link = link.rstrip("/")
+    with durum_kilit:
+        if any(g["link"] == link for g in gruplar):
+            return
+        gruplar.insert(0, {"tur": tur, "link": link, "ad": ad[:90], "bulundu": time.strftime("%d.%m.%Y %H:%M"), "katildim": False})
+        yaz_json(GRUP_F, gruplar)
+    olay("GRUP", "bilgi", "Yeni %s grubu bulundu: %s" % (tur, ad[:60]))
+
+
+def siradaki_grup():
+    bugun = time.strftime("%d.%m.%Y")
+    with durum_kilit:
+        bugun_sayi = sum(1 for g in gruplar if g.get("deneme", "").startswith(bugun))
+        if not AYAR.get("otomatik_katil") or not calisiyor["aktif"] or bugun_sayi >= int(AYAR.get("gunluk_katilma_limiti", 3)):
+            return None
+        for g in reversed(gruplar):
+            if not g.get("katildim") and not g.get("deneme"):
+                g["deneme"] = time.strftime("%d.%m.%Y %H:%M")
+                yaz_json(GRUP_F, gruplar)
+                olay("GRUP", "bilgi", "Gruba katılma deneniyor: " + g["ad"][:60])
+                return dict(g)
+    return None
+
+
+def grup_sonuc(link, sonuc):
+    with durum_kilit:
+        for g in gruplar:
+            if g["link"] == link:
+                g["katildim"] = sonuc == "katildi"
+                g["sonuc"] = sonuc
+        yaz_json(GRUP_F, gruplar)
+    olay("GRUP", "bulundu" if sonuc == "katildi" else "bilgi",
+         {"katildi": "Gruba katılındı", "onay_bekliyor": "Katılma isteği gönderildi (yönetici onayı bekliyor)",
+          "basarisiz": "Gruba katılınamadı (link geçersiz olabilir)"}.get(sonuc, sonuc) + ": " + link[-40:])
+
+
+def grup_bulucu():
+    ajan_durum["GRUP"] = {"durum": "HAZIRLANIYOR", "sorgu": "", "kaynak": "", "sayac": 0, "bulunan": 0}
+    time.sleep(20)
+    while True:
+        for q in GRUP_SORGU:
+            for kad, kfn in KAYNAKLAR:
+                if not calisiyor["aktif"]:
+                    time.sleep(5)
+                    continue
+                ajan_durum["GRUP"].update(durum="TARIYOR", sorgu=q, kaynak=kad)
+                olay("GRUP", "tarama", "%s → %s" % (kad, q))
+                try:
+                    for s in kfn(q)[:15]:
+                        metin = s["link"] + " " + s["baslik"] + " " + s["ozet"]
+                        for m in WA_RE.findall(metin):
+                            grup_ekle("WhatsApp", m, s["baslik"])
+                        for m in FB_RE.findall(metin):
+                            grup_ekle("Facebook", m, s["baslik"])
+                        if "whatsapp" in s["baslik"].lower() and s["link"] and "chat.whatsapp.com" not in s["link"]:
+                            try:
+                                for m in set(WA_RE.findall(http_get(s["link"], timeout=15))):
+                                    grup_ekle("WhatsApp", m, s["baslik"])
+                            except Exception:
+                                pass
+                except Exception as e:
+                    olay("GRUP", "hata", "%s ulaşılamadı (%s)" % (kad, type(e).__name__))
+                ajan_durum["GRUP"]["sayac"] += 1
+                ajan_durum["GRUP"]["bulunan"] = len(gruplar)
+                time.sleep(random.uniform(5, 10))
+        ajan_durum["GRUP"].update(durum="DİNLENİYOR", sorgu="Sonraki tur: 6 saat")
+        time.sleep(6 * 3600)
+
+
+def ajan_dongu(ajan, gecikme):
+    time.sleep(gecikme)
+    while True:
+        if not calisiyor["aktif"]:
+            ajan_durum[ajan["id"]].update(durum="BEKLEMEDE", sorgu="")
+            time.sleep(2)
+            continue
+        # TUM TURKIYE: Ankara sadece oncelik (listede ustte). Her turda Ankara + Turkiye geneli + 2 farkli sehir
+        diger = [c for c in TURKIYE if c not in ("Ankara", "Türkiye")]
+        tur_bolge = ["Ankara", "Türkiye"] + random.sample(diger, 2)
+        for sablon in ajan["sorgular"]:
+            for b in tur_bolge if "{b}" in sablon else [""]:
+                q = sablon.replace("{b}", b).strip()
+                for kad, kfn in KAYNAKLAR:
+                    if not calisiyor["aktif"]:
+                        break
+                    ajan_durum[ajan["id"]].update(durum="TARIYOR", sorgu=q, kaynak=kad)
+                    olay(ajan["id"], "tarama", "%s → %s" % (kad, q))
+                    try:
+                        sonuclar = kfn(q)
+                    except Exception as e:
+                        olay(ajan["id"], "hata", "%s ulaşılamadı (%s)" % (kad, type(e).__name__))
+                        sonuclar = []
+                    istatistik["tarama"] += 1
+                    ajan_durum[ajan["id"]]["sayac"] += 1
+                    istatistik["incelenen"] += len(sonuclar[:15])
+                    for s in sonuclar[:15]:
+                        if not taze_mi(s):
+                            continue
+                        p = puanla(s)
+                        if p >= 3 and kaydet_bulunan(ajan, s, p):
+                            ajan_durum[ajan["id"]]["bulunan"] += 1
+                    ajan_durum[ajan["id"]]["durum"] = "ANALİZ"
+                    time.sleep(random.uniform(12, 24))
+        ajan_durum[ajan["id"]].update(durum="DİNLENİYOR", sorgu="Sonraki tur: %d dk" % AYAR["tarama_araligi_dakika"])
+        olay(ajan["id"], "tur", "Tur tamamlandı")
+        time.sleep(AYAR["tarama_araligi_dakika"] * 60)
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def gonder(self, kod, veri, tip="application/json; charset=utf-8"):
+        if isinstance(veri, (dict, list)):
+            veri = json.dumps(veri, ensure_ascii=False).encode("utf-8")
+        self.send_response(kod)
+        self.send_header("Content-Type", tip)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(veri)
+
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path)
+        if p.path == "/api/durum":
+            for k, t0 in list(son_sinyal.items()):
+                if time.time() - t0 > 30:
+                    ajan_durum[k].update(durum="BEKLEMEDE", sorgu="Tarayıcıda sayfa açılınca izler")
+            son = float(urllib.parse.parse_qs(p.query).get("son", ["0"])[0])
+            with durum_kilit:
+                yeni = [o for o in olaylar if o["t"] > son]
+                return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
+                                         "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"]),
+                                         "ayar": AYAR})
+        if p.path == "/api/katil_sirasi":
+            return self.gonder(200, siradaki_grup() or {})
+        if p.path == "/api/gruplar":
+            with durum_kilit:
+                return self.gonder(200, gruplar)
+        if p.path == "/api/bulunanlar":
+            with durum_kilit:
+                return self.gonder(200, bulunanlar[:500])
+        dosya = "index.html" if p.path in ("/", "", "/index.html") else os.path.basename(p.path)
+        if dosya == "index.html":
+            # Arayuz programin ICINDE gomulu (exe'de klasor aramaya gerek yok)
+            for aday in (os.path.join(WEB, "index.html"), os.path.join(BASE, "web", "index.html")):
+                if os.path.isfile(aday) and "--gelistirme" in sys.argv:
+                    with open(aday, "rb") as h:
+                        return self.gonder(200, h.read(), "text/html; charset=utf-8")
+            import arayuz
+            return self.gonder(200, arayuz.HTML.encode("utf-8"), "text/html; charset=utf-8")
+        for klasor in (WEB, os.path.join(BASE, "web"), BASE):
+            yol = os.path.join(klasor, dosya)
+            if os.path.isfile(yol):
+                break
+        else:
+            return self.gonder(404, b"yok", "text/plain")
+        tip = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+               ".png": "image/png", ".jpg": "image/jpeg", ".mp3": "audio/mpeg"}.get(os.path.splitext(yol)[1].lower(), "application/octet-stream")
+        with open(yol, "rb") as h:
+            self.gonder(200, h.read(), tip)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "POST, GET")
+        self.end_headers()
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        veri = json.loads(self.rfile.read(n) or b"{}")
+        if self.path == "/api/nabiz":
+            k = veri.get("kaynak", "").upper()
+            if k in ajan_durum:
+                ajan_durum[k].update(durum="TARIYOR", sorgu=veri.get("grup", "") or "Sayfa izleniyor", kaynak="Eklenti")
+                ajan_durum[k]["sayac"] += int(veri.get("adet", 0))
+                son_sinyal[k] = time.time()
+            return self.gonder(200, {"ok": True})
+        if self.path == "/api/disaridan":
+            ok = disaridan_kaydet(veri.get("kaynak", ""), veri.get("metin", ""), veri.get("link", ""), veri.get("grup", ""), veri.get("yazar", ""), veri.get("profil", ""))
+            return self.gonder(200, {"ok": True, "kaydedildi": ok})
+        elif self.path == "/api/grup_katildim":
+            grup_sonuc(veri.get("link", ""), veri.get("sonuc", "katildi"))
+        elif self.path == "/api/kontrol":
+            calisiyor["aktif"] = bool(veri.get("aktif", True))
+            olay("SISTEM", "bilgi", "Sistem " + ("BAŞLATILDI" if calisiyor["aktif"] else "DURDURULDU"))
+        elif self.path == "/api/okundu":
+            with durum_kilit:
+                for x in bulunanlar:
+                    if veri.get("id") in (None, x["id"]):
+                        x["okundu"] = True
+                yaz_json(BULUNAN_F, bulunanlar)
+        elif self.path == "/api/sil":
+            with durum_kilit:
+                bulunanlar[:] = [x for x in bulunanlar if x["id"] != veri.get("id")]
+                yaz_json(BULUNAN_F, bulunanlar)
+        elif self.path == "/api/ayar":
+            for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti"):
+                if k in veri:
+                    AYAR[k] = veri[k]
+            yaz_json(AYAR_F, AYAR)
+            olay("SISTEM", "bilgi", "Ayarlar kaydedildi")
+        elif self.path == "/api/test_bildirim":
+            threading.Thread(target=telefona_gonder, daemon=True,
+                             args=("TITANTEK Ajan Merkezi", "Test bildirimi - telefon baglantisi calisiyor.", "https://titantekyapi.com.tr")).start()
+        self.gonder(200, {"ok": True})
+
+
+def pencere_ac(url):
+    """Edge/Chrome uygulama modunda (adres cubugu olmadan) ac."""
+    la = os.environ.get("LOCALAPPDATA", "")
+    adaylar = [r"C:\Program Files\Google\Chrome\Application\chrome.exe",           # ONCE CHROME (WhatsApp/Facebook orada acik)
+               r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+               os.path.join(la, r"Google\Chrome\Application\chrome.exe") if la else "",
+               shutil.which("chrome") or "",
+               r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+               r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+               shutil.which("msedge") or "", shutil.which("chromium") or ""]
+    for a in adaylar:
+        if a and os.path.isfile(a):
+            try:
+                subprocess.Popen([a, "--app=" + url, "--window-size=1600,950"])
+                return
+            except Exception:
+                pass
+    webbrowser.open(url)
+
+
+# ===================== KENDI TARAYICISI (eklenti gerekmez) =====================
+# Program kendi Chrome penceresini acar (ayri profil: C:\TITANTEK\tarayici_profili).
+# Ilk seferde WhatsApp QR okutulur ve Facebook'a giris yapilir; sonra hep hatirlar.
+# Okur, gruplara gunde sinirli katilir. MESAJ YAZMAZ.
+def gozcu_tarayici():
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        olay("SISTEM", "hata", "Tarayıcı modülü yok — WhatsApp/Facebook izleme kapalı")
+        return
+    import arayuz
+    profil = os.path.join(BASE, "tarayici_profili")
+    katil_sayfalari = {}
+    sonraki_katilma = [time.time() + 180]
+
+    def mesaj(kaynak_bilgi, ham):
+        try:
+            m = json.loads(ham)
+        except Exception:
+            return None
+        yol, veri = m.get("yol"), m.get("veri") or {}
+        sayfa = kaynak_bilgi.get("page")
+        if yol == "disaridan":
+            disaridan_kaydet(veri.get("kaynak", ""), veri.get("metin", ""), veri.get("link", ""), veri.get("grup", ""), veri.get("yazar", ""), veri.get("profil", ""))
+        elif yol == "nabiz":
+            k = str(veri.get("kaynak", "")).upper()
+            if k in ajan_durum:
+                ajan_durum[k].update(durum="TARIYOR", sorgu=veri.get("grup", "") or "Sayfa izleniyor", kaynak="Tarayıcı")
+                ajan_durum[k]["sayac"] += int(veri.get("adet", 0) or 0)
+                son_sinyal[k] = time.time()
+        elif yol == "ben_katilma_sekmesi_miyim":
+            g = katil_sayfalari.get(id(sayfa))
+            return json.dumps(g[1]) if g else ""
+        elif yol == "katilma_sonucu":
+            g = katil_sayfalari.pop(id(sayfa), None)
+            if g:
+                grup_sonuc(g[1]["link"], m.get("sonuc", "basarisiz"))
+                try:
+                    g[0].close()
+                except Exception:
+                    pass
+        return ""
+
+    if "--guncelleme-sonrasi" in sys.argv:
+        time.sleep(8)  # eski surumun Chrome'u kapansin
+    for kanal in ("chrome", "msedge", None):
+        try:
+            pw = sync_playwright().start()
+            ctx = pw.chromium.launch_persistent_context(
+                profil, channel=kanal, headless=False, no_viewport=True,
+                args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+                ignore_default_args=["--enable-automation"])
+            break
+        except Exception as e:
+            try:
+                pw.stop()
+            except Exception:
+                pass
+            ctx = None
+            hata = e
+    if not ctx:
+        olay("SISTEM", "hata", "Chrome açılamadı: %s" % str(hata)[:80])
+        return
+    ctx.expose_binding("titantekGonder", mesaj)
+    if os.environ.get("TT_TEST_HTML"):  # yalnizca gelistirme testi
+        ctx.route("https://web.whatsapp.com/**", lambda r: r.fulfill(body=open(os.environ["TT_TEST_HTML"], encoding="utf-8").read(), content_type="text/html"))
+        ctx.route("https://www.facebook.com/**", lambda r: r.fulfill(body="<html><body>fb</body></html>", content_type="text/html"))
+    ctx.add_init_script(arayuz.GOZCU_JS)
+    sayfalar = ctx.pages
+    wa = sayfalar[0] if sayfalar else ctx.new_page()
+    wa.goto("https://web.whatsapp.com", wait_until="domcontentloaded")
+    fb = ctx.new_page()
+    try:
+        fb.goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
+    except Exception:
+        pass
+    wa.bring_to_front()
+    olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)")
+    fb_kaydir = 0
+    while True:
+        try:
+            wa.wait_for_timeout(5000)
+        except Exception:
+            # pencere kapandiysa yeniden ac
+            try:
+                wa = ctx.new_page()
+                wa.goto("https://web.whatsapp.com", wait_until="domcontentloaded")
+            except Exception:
+                olay("SISTEM", "hata", "Tarayıcı penceresi kapandı — programı yeniden başlatın")
+                return
+        # Facebook akisini yavasca kaydir (yeni paylasimlar yuklensin)
+        fb_kaydir += 1
+        if fb_kaydir % 6 == 0:
+            try:
+                if fb_kaydir % 360 == 0:
+                    fb.reload(wait_until="domcontentloaded")
+                else:
+                    fb.mouse.wheel(0, 900)
+            except Exception:
+                pass
+        # Gruba katilma (gunluk limitli)
+        if time.time() >= sonraki_katilma[0]:
+            sonraki_katilma[0] = time.time() + random.uniform(40, 80) * 60
+            g = siradaki_grup()
+            if g:
+                url = g["link"]
+                if g["tur"] == "WhatsApp":
+                    url = "https://web.whatsapp.com/accept?code=" + url.rstrip("/").split("/")[-1]
+                try:
+                    yeni = ctx.new_page()
+                    katil_sayfalari[id(yeni)] = (yeni, g)
+                    yeni.goto(url, wait_until="domcontentloaded")
+                    zaman = time.time() + 90
+                    while id(yeni) in katil_sayfalari and time.time() < zaman:
+                        wa.wait_for_timeout(2000)
+                    if id(yeni) in katil_sayfalari:
+                        katil_sayfalari.pop(id(yeni), None)
+                        grup_sonuc(g["link"], "basarisiz")
+                        yeni.close()
+                    wa.bring_to_front()
+                except Exception:
+                    grup_sonuc(g["link"], "basarisiz")
+
+
+TUM_AJANLAR = AJANLAR + [{"id": "GRUP", "ad": "Grup Bulucu", "renk": "#25d366"},
+                         {"id": "WHATSAPP", "ad": "WhatsApp Gözcüsü", "renk": "#25d366"},
+                         {"id": "FACEBOOK", "ad": "Facebook Gözcüsü", "renk": "#1877f2"},
+                         {"id": "INSTAGRAM", "ad": "Instagram Gözcüsü", "renk": "#e1306c"}]
+son_sinyal = {}
+
+
+def main():
+    for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM"):
+        ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
+    threading.Thread(target=grup_bulucu, daemon=True).start()
+    if "--tarayici-yok" not in sys.argv:
+        threading.Thread(target=gozcu_tarayici, daemon=True).start()
+    for i, a in enumerate(AJANLAR):
+        ajan_durum[a["id"]] = {"durum": "HAZIRLANIYOR", "sorgu": "", "kaynak": "", "sayac": 0, "bulunan": 0}
+        threading.Thread(target=ajan_dongu, args=(a, 2 + i * 4), daemon=True).start()
+    olay("SISTEM", "bilgi", "TITANTEK Ajan Merkezi başlatıldı — %d ajan göreve çıkıyor" % len(AJANLAR))
+    for _ in range(30):   # guncelleme sonrasi eski surum kapanana kadar bekle
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+            break
+        except OSError:
+            time.sleep(1)
+    olay("SISTEM", "bilgi", "Sürüm %d çalışıyor" % SURUM)
+    if "--pencere-yok" not in sys.argv and "--guncelleme-sonrasi" not in sys.argv:
+        threading.Timer(1.0, pencere_ac, args=("http://127.0.0.1:%d/" % PORT,)).start()
+    print("TITANTEK Ajan Merkezi calisiyor: http://127.0.0.1:%d  (kapatmak icin bu pencereyi kapatin)" % PORT)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
