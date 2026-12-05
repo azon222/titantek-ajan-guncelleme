@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 6
+SURUM = 7
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -866,7 +866,26 @@ def hizli_guncelleme():
         time.sleep(120)
 
 
+def eski_kayitlari_temizle():
+    """Yeni filtrelere uymayan eski kayitlari (satici ilanlari vb.) listeden atar."""
+    with durum_kilit:
+        once = len(bulunanlar)
+        kalan = []
+        for x in bulunanlar:
+            metin = (x.get("baslik", "") + " " + x.get("ozet", "")).lower()
+            if satici_mi(metin) or not any(t in metin for t in TALEP_KELIME) or any(h in metin for h in HARIC):
+                continue
+            kalan.append(x)
+        bulunanlar[:] = kalan
+        istatistik["bulunan"] = len(bulunanlar)
+        if len(kalan) != once:
+            yaz_json(BULUNAN_F, bulunanlar)
+    if once != len(kalan):
+        olay("SISTEM", "bilgi", "%d uygunsuz eski kayıt (satış ilanı vb.) temizlendi" % (once - len(kalan)))
+
+
 def main():
+    eski_kayitlari_temizle()
     threading.Thread(target=hizli_guncelleme, daemon=True).start()
     for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM"):
         ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
