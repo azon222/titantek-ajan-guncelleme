@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 29
+SURUM = 30
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -194,6 +194,17 @@ _KURUMSAL = [
      ['site:ostim.org.tr firma', 'site:ivedikosb.org.tr firma', 'Ankara Sincan 1. OSB firma listesi', 'Kahramankazan OSB firmaları',
       'Saray OSB Ankara firmalar', 'Ankara Sanayi Odası 1. OSB üye firmalar', 'Başkent OSB firma rehberi', 'Anadolu OSB Ankara firmaları']),
 ]
+# DOGRUDAN KURUMSAL TALEP: firmalarin kendi yazdigi ihtiyac (ozel sektor teklif daveti / tedarikci arayisi). Resmi ihale haric.
+_KONULAR = [("otomasyon", "PLC/SCADA otomasyon projesi"), ("PLC", "PLC programlama/revizyon"), ("elektrik tesisatı", "Elektrik tesisatı ve pano"),
+            ("pano", "Elektrik panosu imalatı"), ("kamera sistemi", "Kamera/CCTV sistemi"), ("personel takip", "PDKS sistemi"),
+            ("turnike", "Turnike/kartlı geçiş"), ("güneş enerjisi", "Çatı GES kurulumu"), ("epoksi zemin", "Epoksi zemin kaplama"),
+            ("yazılım", "Özel yazılım"), ("network altyapı", "Network/fiber altyapı"), ("makine revizyonu", "Makine revizyonu/otomasyonu")]
+_KALIPLAR = ['"teklif vermek isteyen firmalar" {k}', '"tedarikçi arıyoruz" {k}', '"firma arıyoruz" {k}', '"çözüm ortağı arıyoruz" {k}',
+             '"teklif talep" {k} firma', '"hizmet alımı yapılacaktır" {k} -site:ekap.kik.gov.tr -site:ilan.gov.tr', '"satın alma" "teklif" {k} fabrika',
+             'site:linkedin.com/posts "{k}" "teklif"', 'site:linkedin.com/posts "{k}" "tedarikçi"']
+for i_, (k_, hz_) in enumerate(_KONULAR):
+    _KURUMSAL.append(("KT_%d" % i_, "Kurumsal Talep: " + k_.title(), "#ffea00", "Doğrudan talep", hz_,
+                      [kal.replace("{k}", k_) + " {b}" for kal in _KALIPLAR]))
 KURUMSAL_AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": TURKIYE, "sorgular": sq, "kurumsal": True, "sinyal": sg, "hizmet": hz}
                     for i, ad, rk, sg, hz, sq in _KURUMSAL]
 AJANLAR += KURUMSAL_AJANLAR
@@ -941,7 +952,7 @@ def kurumsal_eposta(f):
              "PDKS/kartlı geçiş, kamera, GES ve özel yazılım alanlarında hizmet veriyoruz.\n\nSize özel önerimiz: %s.\n\n"
              "Uygun olursanız tesisinizde ücretsiz keşif yapıp net bir teklif sunmak isteriz.\n\nSaygılarımızla,\nTİTANTEK\n"
              "+90 530 340 50 96 · info@titantekyapi.com.tr · titantekyapi.com.tr") % (
-        f["firma"], {"İş ilanı": "yayınladığınız ilanı", "Yatırım": "yeni yatırım haberinizi", "OSB firması": "firmanızı"}.get(f["sinyal"], "firmanızı"), f["hizmet"])
+        f["firma"], {"İş ilanı": "yayınladığınız ilanı", "Yatırım": "yeni yatırım haberinizi", "OSB firması": "firmanızı", "Doğrudan talep": "paylaştığınız teklif/tedarikçi talebini"}.get(f["sinyal"], "firmanızı"), f["hizmet"])
     return konu, govde
 
 
@@ -960,6 +971,13 @@ def kurumsal_red(ajan, s, firma):
     link, metin = s.get("link", "").lower(), tr_kucuk(s["baslik"] + " " + s.get("ozet", ""))
     if ajan["sinyal"] == "İş ilanı" and not any(d in link for d in IS_SITESI):
         return "iş ilanı sitesi değil"
+    if ajan["sinyal"] == "Doğrudan talep":
+        if any(h in link + " " + metin for h in ["ekap", "ilan.gov.tr", ".gov.tr", ".bel.tr", "belediye", "valilik", "bakanlığı", "kik.gov", "ihalesi", "ihale ilanı"]):
+            return "resmi ihale / kamu"
+        if not re.search(r"teklif|tedarikçi|firma arıyor|çözüm ortağı|hizmet alımı|satın alma|ihtiyacımız|arıyoruz|talep", metin):
+            return "talep ifadesi yok"
+        if satici_mi(metin) or usta_mi(metin):
+            return "satıcı / hizmet veren ilanı"
     if ajan["sinyal"] == "Yatırım" and not re.search(r"fabrika|tesis|yatırım|temel|üretim|kapasite|osb|açılış|inşaat", metin):
         return "yatırım haberi değil"
     if any(k in metin for k in TICARET_KELIME) and ajan["sinyal"] != "İş ilanı":
@@ -975,6 +993,12 @@ def kurumsal_red(ajan, s, firma):
 
 def kurumsal_isle(ajan, s):
     firma = firma_adi_bul(s["baslik"], s.get("ozet", ""))
+    if not firma and ajan["sinyal"] == "Doğrudan talep":
+        alan = urllib.parse.urlparse(s.get("link", "")).netloc.lower().replace("www.", "")
+        if alan and not any(d in alan for d in DIZIN_ALAN + ["linkedin.", "facebook."]):
+            firma = alan.split(".")[0].upper()
+        elif "linkedin.com/posts/" in s.get("link", ""):
+            firma = s["link"].split("/posts/")[1].split("_")[0].replace("-", " ").title()
     neden = kurumsal_red(ajan, s, firma or "")
     if firma and neden:
         inceleme_kaydet(s.get("kaynak", ""), ajan["ad"], s["baslik"], s["link"], False, neden)
@@ -1415,7 +1439,10 @@ def gozcu_tarayici():
                     "puantaj sistemi önerisi", "parmak izi cihazı tavsiye", "site girişi plaka tanıma", "bariyer sistemi tavsiye",
                     "garaj zemin epoksi", "otopark epoksi kaplama", "depo zemin kaplama", "villa otomasyonu yaptırmak",
                     "sera otomasyonu", "kümes otomasyonu", "inverter arızası", "güneş paneli bakım", "web sitesi yaptırmak istiyorum",
-                    "mobil uygulama yaptırmak", "barkod sistemi tavsiye", "elektrik panosu yaptırmak", "aydınlatma montajı usta"]
+                    "mobil uygulama yaptırmak", "barkod sistemi tavsiye", "elektrik panosu yaptırmak", "aydınlatma montajı usta",
+                    "fabrikamız için otomasyon firması arıyoruz", "tedarikçi arıyoruz elektrik", "teklif vermek isteyen firmalar otomasyon",
+                    "çözüm ortağı arıyoruz otomasyon", "firmamız için PDKS teklif", "fabrika çatı GES teklif almak istiyoruz",
+                    "kamera sistemi için teklif bekliyoruz", "PLC revizyonu için firma arıyoruz", "epoksi zemin için teklif bekliyoruz"]
     FB_FILTRE = "eyJyZWNlbnRfcG9zdHM6MCI6IntcIm5hbWVcIjogXCJyZWNlbnRfcG9zdHNcIiwgXCJhcmdzXCI6IFwiXCJ9In0="
     sonraki_gonderi_arama = [time.time() + (8 if os.environ.get("TT_TEST_HTML") else 60)]
     gonderi_sira = [0]
