@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 19
+SURUM = 20
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -436,7 +436,8 @@ ARAYUZ_YAZI = re.compile(r"\b(takip et|takiptesin|katıl|beğen|yorum yap|payla�
 
 
 def arayuz_temizle(metin):
-    return re.sub(r"\s+", " ", ARAYUZ_YAZI.sub(" ", metin or "")).strip()
+    m = re.sub(r"(\b(\w+)\b)(\s+\2\b){2,}", " ", metin or "", flags=re.I)  # "Facebook Facebook Facebook" gibi gizli tekrarlar
+    return re.sub(r"\s+", " ", ARAYUZ_YAZI.sub(" ", m)).strip()
 
 
 from collections import deque
@@ -735,6 +736,24 @@ def grup_bulucu():
         time.sleep(6 * 3600)
 
 
+# ---- ARAMA ROTASI: konu "tirnak icinde" + talep kaliplari; sehir sadece ek kelime ----
+_FIIL = r"\b(yaptırmak|yaptırmayı|kurdurmak|taktırmak|çektirmek|değiştirmek|yazdırmak|istiyorum|istiyoruz|arıyorum|arıyoruz|arıyor|lazım|acil|" \
+        r"tavsiye|eder|misiniz|kim|yapar|kurar|bilen|var|mı|fiyat|teklifi|almak|önerebilir|önerisi|öneri|nasıl|yapılır|için|bir|usta|ustası|aranıyor)\b"
+TALEP_OR = '(arıyorum OR lazım OR "yaptırmak istiyorum" OR "kurdurmak istiyorum" OR tavsiye OR "kim yapar" OR "bilen var mı" OR "önerebilir misiniz")'
+HARIC_SITE = "-site:wikipedia.org -site:tr.wikipedia.org -site:youtube.com/watch -site:tripadvisor.com.tr -site:sahibinden.com/satilik"
+
+
+def sorgu_yap(sablon, bolge):
+    siteler = re.findall(r"site:\S+", sablon)
+    govde = re.sub(r"site:\S+|\{b\}|\"", " ", sablon)
+    konu = re.sub(r"\s+", " ", re.sub(_FIIL, " ", tr_kucuk(govde))).strip()
+    konu = " ".join(konu.split()[:2])  # 2 kelime: Bing tam eslesmede cok daralmasin
+    if not konu:
+        return sablon.replace("{b}", bolge).strip()
+    b = "" if bolge in ("Türkiye", "") else bolge
+    return " ".join(x for x in [" ".join(siteler), '"%s"' % konu, TALEP_OR, b, "" if siteler else HARIC_SITE] if x)
+
+
 def ajan_dongu(ajan, gecikme):
     time.sleep(gecikme)
     while True:
@@ -747,7 +766,7 @@ def ajan_dongu(ajan, gecikme):
         tur_bolge = ["Ankara", random.choice(["Türkiye"] + diger)]
         for sablon in ajan["sorgular"]:
             for b in tur_bolge if "{b}" in sablon else [""]:
-                q = sablon.replace("{b}", b).strip()
+                q = sorgu_yap(sablon, b)
                 for kad, kfn in kaynak_sec(2):
                     if not calisiyor["aktif"]:
                         break
