@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 24
+SURUM = 25
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -600,12 +600,14 @@ def telefona_gonder(baslik, metin, link):
 
 
 gorulen = set()
+SILINEN_F = os.path.join(BASE, "silinenler.json")
+silinenler = set(oku_json(SILINEN_F, []))
 
 
 def kaydet_bulunan(ajan, s, puan):
     anahtar = hashlib.md5((s["link"] or s["baslik"]).encode()).hexdigest()
     with durum_kilit:
-        if anahtar in gorulen or any(x["id"] == anahtar for x in bulunanlar):
+        if anahtar in gorulen or anahtar in silinenler or any(x["id"] == anahtar for x in bulunanlar):
             return False
         gorulen.add(anahtar)
     tel, mail, kim = iletisim_getir(s)
@@ -709,7 +711,7 @@ def disaridan_kaydet(kaynak, metin, link, grup, yazar="", profil=""):
     inceleme_kaydet(DIS_AJAN.get(kaynak, kaynak), grup or "", duz[:220], link, True, "MÜŞTERİ ✔")
     anahtar = hashlib.md5((kaynak + duz[:200]).encode()).hexdigest()
     with durum_kilit:
-        if any(x["id"] == anahtar for x in bulunanlar):
+        if anahtar in silinenler or any(x["id"] == anahtar for x in bulunanlar):
             return False
     yz = claude_karar(duz)
     if yz is not None and not yz.get("talep"):
@@ -1044,8 +1046,16 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                 yaz_json(BULUNAN_F, bulunanlar)
         elif self.path == "/api/sil":
             with durum_kilit:
+                silinen = [x for x in bulunanlar if x["id"] == veri.get("id")]
                 bulunanlar[:] = [x for x in bulunanlar if x["id"] != veri.get("id")]
                 yaz_json(BULUNAN_F, bulunanlar)
+                silinenler.add(veri.get("id"))
+                yaz_json(SILINEN_F, list(silinenler)[-5000:])
+            for x in silinen:   # silmek = "bu tarz ilan istemiyorum" -> yapay zeka ogrenir
+                zeka_ogren(x, kotu=True)
+                model_ogret(x.get("baslik", "") + " " + x.get("ozet", ""), musteri=False)
+            if silinen:
+                olay("SISTEM", "bilgi", "Silindi ve öğrenildi: benzer ilanlar artık daha az gösterilecek")
         elif self.path == "/api/ayar":
             for k in ("bolge", "telefon_bildirim_kanali", "tarama_araligi_dakika", "sadece_son_gun", "ses", "otomatik_katil", "gunluk_katilma_limiti", "claude_api_anahtari", "uzak_sifre"):
                 if k in veri:
