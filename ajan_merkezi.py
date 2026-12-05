@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 10
+SURUM = 11
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -868,7 +868,7 @@ GUNCEL_DEPO = "https://raw.githubusercontent.com/azon222/titantek-ajan-guncellem
 
 
 def hizli_guncelleme():
-    time.sleep(60)
+    time.sleep(15)
     klasor = os.path.join(BASE, "guncel")
     while True:
         try:
@@ -891,8 +891,11 @@ def hizli_guncelleme():
                 if getattr(sys, "frozen", False):
                     subprocess.Popen([sys.executable, "--guncelleme-sonrasi"], cwd=BASE)
                     os._exit(0)
-        except Exception:
-            pass
+            elif not getattr(hizli_guncelleme, "ok", False):
+                hizli_guncelleme.ok = True
+                olay("SISTEM", "bilgi", "Güncelleme bağlantısı çalışıyor (en son sürüm: %s)" % uzak["surum"])
+        except Exception as e:
+            olay("SISTEM", "hata", "Güncelleme kontrolü yapılamadı: %s" % str(e)[:90])
         time.sleep(120)
 
 
