@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 30
+SURUM = 31
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -191,8 +191,9 @@ _KURUMSAL = [
     ("K_GES", "Kurumsal: GES Yatırımı", "#76ff03", "Yatırım", "Fabrika çatı GES kurulumu ve bakım",
      ['{b} fabrika çatı GES yatırımı', '{b} OSB güneş enerjisi santrali kurulacak', '{b} sanayi çatı güneş paneli yatırım']),
     ("K_OSB", "Kurumsal: OSB Firmaları", "#ff9100", "OSB firması", "Tanışma: katalog + ücretsiz keşif teklifi",
-     ['site:ostim.org.tr firma', 'site:ivedikosb.org.tr firma', 'Ankara Sincan 1. OSB firma listesi', 'Kahramankazan OSB firmaları',
-      'Saray OSB Ankara firmalar', 'Ankara Sanayi Odası 1. OSB üye firmalar', 'Başkent OSB firma rehberi', 'Anadolu OSB Ankara firmaları']),
+     ['"OSTİM" "San. ve Tic." üretim Ankara', '"İvedik OSB" "Ltd. Şti." fabrika', '"Sincan OSB" "A.Ş." fabrika üretim',
+      '"Kahramankazan" "San. Tic." fabrika', '"Saray" Kahramankazan "A.Ş." fabrika', '"Başkent OSB" "San. ve Tic." üretim',
+      '"Anadolu OSB" Ankara "A.Ş." fabrika', '"ASO 1. OSB" "San. Tic." fabrika']),
 ]
 # DOGRUDAN KURUMSAL TALEP: firmalarin kendi yazdigi ihtiyac (ozel sektor teklif daveti / tedarikci arayisi). Resmi ihale haric.
 _KONULAR = [("otomasyon", "PLC/SCADA otomasyon projesi"), ("PLC", "PLC programlama/revizyon"), ("elektrik tesisatı", "Elektrik tesisatı ve pano"),
@@ -961,7 +962,8 @@ IS_SITESI = ["kariyer.net", "indeed.com", "linkedin.com/jobs", "secretcv.com", "
 RAKIP_KELIME = ["güvenlik", "kamera", "cctv", "elektrik", "otomasyon", "elektronik", "enerji", "solar", "güneş", "ges ", "yazılım", "bilişim",
                 "bilgisayar", "network", "telekom", "iletişim sistem", "mühendislik", "taahhüt", "epoksi", "zemin", "pano", "aydınlatma",
                 "akıllı ev", "pdks", "turnike", "bariyer", "alarm", "teknik servis", "kablo", "led", "teknoloji"]
-SAYFA_KELIME = ["anasayfa", "ana sayfa", "home", "hakkımızda", "iletişim", "ürünler", "kategori", "haberler", "giriş", "kayıt", "sepet",
+SAYFA_KELIME = ["rehber", "platform", "firmalar", "kurumlar", "kuruluşlar", "liste", "dizin", "katalog", "firma bul", "sektörel",
+                "tıkla", "portal", "bilgi bankası", "sayfası", "üyeler", "üye firmalar", "anasayfa", "ana sayfa", "home", "hakkımızda", "iletişim", "ürünler", "kategori", "haberler", "giriş", "kayıt", "sepet",
                 "kampanya", "taksit", "alışveriş", "indirim", "fiyatları", "ilanları", "ilanlar", "iş ilanı", "iş ilanları"]
 TICARET_KELIME = ["sepete ekle", "alışverişe başla", "kargo", "taksit", "fiyatları", "satın al", "kampanya", "₺", " tl"]
 
@@ -985,6 +987,9 @@ def kurumsal_red(ajan, s, firma):
     fk = tr_kucuk(firma)
     if any(k in fk for k in SAYFA_KELIME) or len(re.sub(r"\W", "", fk)) < 4:
         return "firma adı değil (" + firma[:30] + ")"
+    # OSB / yatirim: gercek sirket unvani (A.S., Ltd., San. Tic., Makina, Gida...) sart
+    if ajan["sinyal"] in ("OSB firması", "Yatırım") and not FIRMA_RE.search(firma + " "):
+        return "şirket unvanı yok (" + firma[:30] + ")"
     for k in RAKIP_KELIME:
         if k.strip() in fk:
             return "rakip / aynı işi yapan firma (" + k.strip() + ")"
