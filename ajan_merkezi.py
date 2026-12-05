@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 2
+SURUM = 3
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -100,6 +100,48 @@ _TANIM = [
                                                     'site:eksisozluk.com Ankara elektrikçi tavsiye', 'site:facebook.com {b} elektrikçi arıyorum',
                                                     'site:instagram.com {b} elektrikçi', 'site:x.com {b} elektrikçi']),
 ]
+# ---- Surum 3: SEKTOR ve SORU KALIBI ajanlari (brans arastirmasi genisletildi) ----
+_KALIP = ["{k} yaptırmak istiyorum", "{k} kim yapar", "{k} tavsiye eder misiniz", "{k} fiyat teklifi almak istiyorum", "{k} bilen var mı"]
+_SEKTOR = [
+    # (id, ad, renk, konular)
+    ("S_TEKSTIL", "Tekstil Sektörü", "#ff5252", ["tekstil makinesi otomasyon", "boyahane otomasyon", "ram makinesi pano revizyon", "iplik makinesi PLC"]),
+    ("S_GIDA", "Gıda Sektörü", "#ffab91", ["gıda fabrikası otomasyon", "paketleme makinesi PLC", "dolum makinesi otomasyon", "soğuk hava deposu sıcaklık takip"]),
+    ("S_MOBILYA", "Mobilya Sektörü", "#bcaaa4", ["mobilya atölyesi makine otomasyon", "kenar bantlama makinesi arıza", "ebatlama makinesi PLC"]),
+    ("S_OTOMOTIV", "Otomotiv Yan Sanayi", "#90a4ae", ["pres otomasyon", "kaynak robotu hücresi PLC", "test standı otomasyon"]),
+    ("S_PLASTIK", "Plastik & Enjeksiyon", "#80deea", ["enjeksiyon makinesi otomasyon", "plastik makine arıza PLC", "ekstruder otomasyon"]),
+    ("S_METAL", "Metal & Döküm", "#b0bec5", ["sac büküm makinesi otomasyon", "fırın sıcaklık kontrol pano", "döküm otomasyon"]),
+    ("S_AMBALAJ", "Ambalaj & Matbaa", "#ce93d8", ["ambalaj makinesi PLC", "matbaa makinesi otomasyon", "etiketleme makinesi otomasyon"]),
+    ("S_TARIM", "Tarım & Hayvancılık", "#a5d6a7", ["süt sağım otomasyon", "yem karma otomasyon", "kümes otomasyon", "damla sulama otomasyon"]),
+    ("S_MERMER", "Mermer & Taş", "#eeeeee", ["mermer kesim makinesi otomasyon", "taş kesme makinesi PLC"]),
+    ("S_KIMYA", "Kimya & Boya", "#fff59d", ["dozajlama otomasyon", "karıştırıcı tank otomasyon", "boya fabrikası otomasyon"]),
+    # PDKS sektor
+    ("P_SANTIYE", "PDKS Şantiye", "#ea80fc", ["şantiye puantaj sistemi", "şantiye personel giriş çıkış takibi"]),
+    ("P_RESTORAN", "PDKS Restoran/Otel", "#e040fb", ["restoran personel mesai takip", "otel personel giriş çıkış sistemi"]),
+    ("P_OKUL", "PDKS Okul/Kurs", "#d500f9", ["okul personel kartlı giriş", "dershane öğrenci kartlı giriş sistemi"]),
+    ("P_SAGLIK", "PDKS Sağlık", "#aa00ff", ["klinik personel takip sistemi", "hastane personel kartlı geçiş"]),
+    ("P_SITE", "PDKS Site/Apartman", "#b388ff", ["site girişi kartlı geçiş", "apartman kartlı kapı sistemi", "site plaka tanıma bariyer"]),
+    ("P_ATOLYE", "PDKS Küçük İşletme", "#8c9eff", ["küçük işletme mesai takip programı", "atölye işçi giriş çıkış takibi", "parmak izi mesai cihazı"]),
+    # Epoksi sektor
+    ("E_OTOPARK", "Epoksi Otopark/Garaj", "#e0e0e0", ["otopark epoksi zemin", "garaj zemin kaplama", "kapalı otopark zemin boyası"]),
+    ("E_DEPO", "Epoksi Depo/Fabrika", "#bdbdbd", ["depo zemin epoksi", "fabrika zemin kaplama", "atölye zemin boyası"]),
+    ("E_GIDA", "Epoksi Gıda/Mutfak", "#9e9e9e", ["mutfak zemin epoksi", "gıda üretim alanı zemin kaplama", "soğuk oda zemin kaplama"]),
+    ("E_SHOWROOM", "Epoksi Mağaza/Showroom", "#f5f5f5", ["showroom epoksi zemin", "mağaza zemin kaplama", "3D epoksi zemin"]),
+    ("E_SILIM", "Beton Silim / Helikopter", "#757575", ["beton silim", "helikopter perdah", "beton zemin parlatma"]),
+    # Yazilim sektor
+    ("Y_ERP", "Yazılım ERP/Ön Muhasebe", "#40c4ff", ["küçük işletme ERP programı", "ön muhasebe programı özel", "üretim planlama programı"]),
+    ("Y_SIPARIS", "Yazılım Sipariş/Servis", "#00b0ff", ["sipariş takip programı", "teknik servis takip programı", "randevu programı"]),
+    ("Y_BARKOD", "Yazılım Barkod/Depo", "#0091ea", ["barkodlu stok programı", "depo yönetim programı", "el terminali stok sayım"]),
+    ("Y_OTOMASYON", "Yazılım Süreç Otomasyonu", "#18ffff", ["excel otomasyon programı", "iş süreçleri otomasyonu yazılım", "yapay zeka chatbot işletme"]),
+    ("Y_WEB", "Yazılım Web/Panel", "#84ffff", ["yönetim paneli yaptırmak", "müşteri takip sistemi CRM", "web tabanlı takip programı"]),
+    # Akilli ev / guvenlik / GES
+    ("A_EV", "Akıllı Ev (Yeni Ev)", "#ce93d8", ["yeni eve akıllı ev sistemi", "akıllı ev paketi kurulumu", "akıllı termostat kombi kontrol"]),
+    ("A_GUVENLIK", "Akıllı Güvenlik", "#26c6da", ["ev kamera alarm paketi", "iş yeri kamera sistemi", "uzaktan izlenebilir kamera"]),
+    ("G_GES", "GES Kurulum", "#7dff4a", ["çatı güneş paneli kurulumu", "fabrika çatı GES", "tarımsal sulama güneş paneli", "inverter arızası"]),
+    ("G_BAKIM", "GES Bakım/Arıza", "#64dd17", ["güneş paneli bakım", "GES verim düşüklüğü", "inverter değişimi"]),
+]
+for i_, ad_, rk_, konular_ in _SEKTOR:
+    _TANIM.append((i_, ad_, rk_, TURKIYE, [k.replace("{k}", kn) for kn in konular_ for k in random.sample(_KALIP, 1)] +
+                   ["{b} " + kn for kn in konular_]))
 AJANLAR = [{"id": i, "ad": ad, "renk": rk, "bolgeler": kp, "sorgular": sq} for i, ad, rk, kp, sq in _TANIM]
 
 # Musteri TALEBI oldugunu gosteren (1. agiz) ifadeler - en az biri sart
@@ -108,7 +150,9 @@ TURKIYE = ["Türkiye", "İstanbul", "Bursa", "Konya", "Kayseri", "İzmir", "Deni
 TALEP_KELIME = ["arıyorum", "arıyoruz", "lazım", "yaptırmak istiyorum", "kurdurmak istiyorum", "taktırmak", "çektirmek",
                 "tavsiye eder", "önerebilir", "bilen var mı", "kim yapar", "yardım", "acil", "ihtiyacım", "fiyat alabilir",
                 "teklif istiyorum", "bakar mısınız", "ulaşabilir", "arayabilir", "usta lazım", "değiştirmek istiyorum"]
-BRANS_KELIME = ["wincc", "tia portal", "oee", "uzaktan izleme", "tank seviye", "pompa", "arıtma", "duruş", "üretim takip",
+BRANS_KELIME = ["pres", "enjeksiyon", "ekstruder", "dolum", "paketleme", "ambalaj", "etiketleme", "boyahane", "ram makinesi",
+                "sağım", "yem", "dozaj", "karıştırıcı", "puantaj", "giriş çıkış", "parmak izi", "otopark", "garaj", "showroom",
+                "perdah", "erp", "muhasebe", "barkod", "crm", "chatbot", "termostat", "inverter", "güneş paneli", "wincc", "tia portal", "oee", "uzaktan izleme", "tank seviye", "pompa", "arıtma", "duruş", "üretim takip",
                 "sayaç", "sıcaklık takip", "analizör", "modbus", "profinet", "konveyör", "makine", "cnc", "hmi", "scada", "röle", "tartım", "kantar", "yazılım", "program", "uygulama",
                 "yapay zeka", "stok", "envanter", "fiber", "internet", "modem", "sunucu", "kabinet", "iot", "villa", "sera",
                 "sığınak", "havalandırma", "ısıtma", "kümes", "elektronik", "kart tasarım", "gömülü", "arduino", "prototip",
@@ -184,7 +228,16 @@ def kaynak_google_haber(q):
     return out
 
 
+_bing_kilit = threading.Lock()
+_bing_son = [0.0]
+
+
 def kaynak_bing(q):
+    with _bing_kilit:  # tum ajanlar icin en fazla ~1 istek / 2.5 sn
+        bekle = 2.5 - (time.time() - _bing_son[0])
+        if bekle > 0:
+            time.sleep(bekle)
+        _bing_son[0] = time.time()
     url = "https://www.bing.com/search?" + urllib.parse.urlencode({"q": q, "format": "rss", "setlang": "tr", "cc": "TR", "qft": '+filterui:age-lt%d' % (1440 * max(1, int(AYAR["sadece_son_gun"])))})
     out = []
     for it in ET.fromstring(http_get(url)).iter("item"):
@@ -474,7 +527,7 @@ def ajan_dongu(ajan, gecikme):
             continue
         # TUM TURKIYE: Ankara sadece oncelik (listede ustte). Her turda Ankara + Turkiye geneli + 2 farkli sehir
         diger = [c for c in TURKIYE if c not in ("Ankara", "Türkiye")]
-        tur_bolge = ["Ankara", "Türkiye"] + random.sample(diger, 2)
+        tur_bolge = ["Ankara", random.choice(["Türkiye"] + diger)]
         for sablon in ajan["sorgular"]:
             for b in tur_bolge if "{b}" in sablon else [""]:
                 q = sablon.replace("{b}", b).strip()
@@ -498,7 +551,7 @@ def ajan_dongu(ajan, gecikme):
                         if p >= 3 and kaydet_bulunan(ajan, s, p):
                             ajan_durum[ajan["id"]]["bulunan"] += 1
                     ajan_durum[ajan["id"]]["durum"] = "ANALİZ"
-                    time.sleep(random.uniform(12, 24))
+                    time.sleep(random.uniform(3, 8))
         ajan_durum[ajan["id"]].update(durum="DİNLENİYOR", sorgu="Sonraki tur: %d dk" % AYAR["tarama_araligi_dakika"])
         olay(ajan["id"], "tur", "Tur tamamlandı")
         time.sleep(AYAR["tarama_araligi_dakika"] * 60)
@@ -765,7 +818,7 @@ def main():
         threading.Thread(target=gozcu_tarayici, daemon=True).start()
     for i, a in enumerate(AJANLAR):
         ajan_durum[a["id"]] = {"durum": "HAZIRLANIYOR", "sorgu": "", "kaynak": "", "sayac": 0, "bulunan": 0}
-        threading.Thread(target=ajan_dongu, args=(a, 2 + i * 4), daemon=True).start()
+        threading.Thread(target=ajan_dongu, args=(a, 2 + i * 2), daemon=True).start()
     olay("SISTEM", "bilgi", "TITANTEK Ajan Merkezi başlatıldı — %d ajan göreve çıkıyor" % len(AJANLAR))
     for _ in range(30):   # guncelleme sonrasi eski surum kapanana kadar bekle
         try:
