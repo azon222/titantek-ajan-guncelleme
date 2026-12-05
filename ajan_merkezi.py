@@ -12,7 +12,7 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 20
+SURUM = 21
 
 VARSAYILAN_AYAR = {
     "bolge": ["Kahramankazan", "Kahramankazan OSB", "Saray", "Ankara"],
@@ -585,7 +585,7 @@ def iletisim_getir(s):
     return tel, mail, kim
 
 
-DIS_AJAN = {"FACEBOOK": "Facebook Grup Gözcüsü", "INSTAGRAM": "Instagram Gözcüsü", "WHATSAPP": "WhatsApp Grup Gözcüsü", "X": "X (Twitter) Gözcüsü"}
+DIS_AJAN = {"FACEBOOK": "Facebook Grup Gözcüsü", "INSTAGRAM": "Instagram Gözcüsü", "WHATSAPP": "WhatsApp Grup Gözcüsü", "X": "X (Twitter) Gözcüsü", "LINKEDIN": "LinkedIn Gözcüsü"}
 
 
 WA_GONDEREN = re.compile(r"^\[[^\]]*\]\s*([^:]{2,40}):")
@@ -1036,12 +1036,13 @@ def gozcu_tarayici():
         fb.goto("https://www.facebook.com/groups/feed/", wait_until="domcontentloaded")
     except Exception:
         pass
-    if not os.path.exists(os.path.join(profil, "x_acildi")):
-        try:
-            ctx.new_page().goto("https://x.com/login", wait_until="domcontentloaded")
-            open(os.path.join(profil, "x_acildi"), "w").close()
-        except Exception:
-            pass
+    for isaret, adres in (("x_acildi", "https://x.com/login"), ("li_acildi", "https://www.linkedin.com/login")):
+        if not os.path.exists(os.path.join(profil, isaret)):
+            try:
+                ctx.new_page().goto(adres, wait_until="domcontentloaded")
+                open(os.path.join(profil, isaret), "w").close()
+            except Exception:
+                pass
     wa.bring_to_front()
     olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)")
     fb_kaydir = 0
@@ -1068,6 +1069,10 @@ def gozcu_tarayici():
     sonraki_gonderi_arama = [time.time() + (8 if os.environ.get("TT_TEST_HTML") else 60)]
     gonderi_sira = [0]
     sonraki_x_arama = [time.time() + 150]
+    sonraki_li_arama = [time.time() + 240]
+    sonraki_grup_ici = [time.time() + 120]
+    GRUP_ICI_KELIME = ["elektrikçi", "elektrik ustası", "kamera", "alarm", "PLC", "otomasyon", "epoksi", "zemin kaplama", "güneş paneli",
+                       "akıllı ev", "pano", "sigorta atıyor", "kaçak akım", "PDKS", "personel takip", "turnike", "bariyer", "yazılım", "program"]
     while True:
         if tarayici_kapat.is_set():
             try:
@@ -1114,6 +1119,47 @@ def gozcu_tarayici():
                     ara.mouse.wheel(0, 1600)
                 ara.wait_for_timeout(3000)
                 ara.close()
+                wa.bring_to_front()
+            except Exception:
+                pass
+        # KATILDIGIN Facebook gruplarinin ICINDE arama - 4 dakikada bir
+        if time.time() >= sonraki_grup_ici[0]:
+            sonraki_grup_ici[0] = time.time() + 4 * 60
+            with durum_kilit:
+                fbg = [g for g in gruplar if g.get("tur") == "Facebook" and g.get("katildim")]
+            if fbg:
+                g = random.choice(fbg)
+                kelime = random.choice(GRUP_ICI_KELIME)
+                try:
+                    gp = ctx.new_page()
+                    gp.goto(g["link"].rstrip("/") + "/search/?q=" + urllib.parse.quote(kelime), wait_until="domcontentloaded")
+                    ajan_durum["FBGRUP"].update(durum="TARIYOR", sorgu="%s → %s" % (g["ad"][:25], kelime), kaynak="Facebook")
+                    son_sinyal["FBGRUP"] = time.time()
+                    olay("FBGRUP", "tarama", "🔎 Grup içinde ARANIYOR: \"%s\" — %s" % (kelime, g["ad"][:50]))
+                    for _ in range(4):
+                        gp.wait_for_timeout(2500)
+                        gp.mouse.wheel(0, 1500)
+                    gp.wait_for_timeout(2000)
+                    gp.close()
+                    wa.bring_to_front()
+                except Exception:
+                    pass
+        # LinkedIn en yeni gonderiler - 15 dakikada bir (LinkedIn'e giris yapildiysa)
+        if time.time() >= sonraki_li_arama[0]:
+            sonraki_li_arama[0] = time.time() + 15 * 60
+            konu = FB_TALEP_ARA[(gonderi_sira[0] * 5) % len(FB_TALEP_ARA)]
+            try:
+                lp = ctx.new_page()
+                lp.goto("https://www.linkedin.com/search/results/content/?keywords=" + urllib.parse.quote(konu) + "&sortBy=%22date_posted%22",
+                        wait_until="domcontentloaded")
+                ajan_durum["LINKEDIN"].update(durum="TARIYOR", sorgu="Gönderi arama: " + konu, kaynak="LinkedIn")
+                son_sinyal["LINKEDIN"] = time.time()
+                olay("LINKEDIN", "tarama", "🔎 LinkedIn en yeni gönderilerde ARANIYOR: \"%s\"" % konu)
+                for _ in range(4):
+                    lp.wait_for_timeout(3000)
+                    lp.mouse.wheel(0, 1400)
+                lp.wait_for_timeout(2000)
+                lp.close()
                 wa.bring_to_front()
             except Exception:
                 pass
@@ -1180,7 +1226,9 @@ TUM_AJANLAR = AJANLAR + [{"id": "GRUP", "ad": "Grup Bulucu", "renk": "#25d366"},
                          {"id": "WHATSAPP", "ad": "WhatsApp Gözcüsü", "renk": "#25d366"},
                          {"id": "FACEBOOK", "ad": "Facebook Gözcüsü", "renk": "#1877f2"},
                          {"id": "INSTAGRAM", "ad": "Instagram Gözcüsü", "renk": "#e1306c"},
-                         {"id": "X", "ad": "X (Twitter) Gözcüsü", "renk": "#e7e9ea"}]
+                         {"id": "X", "ad": "X (Twitter) Gözcüsü", "renk": "#e7e9ea"},
+                         {"id": "LINKEDIN", "ad": "LinkedIn Gözcüsü", "renk": "#0a66c2"},
+                         {"id": "FBGRUP", "ad": "Grup İçi Arama", "renk": "#4267b2"}]
 son_sinyal = {}
 
 
@@ -1418,7 +1466,7 @@ def main():
             if "zeka" not in x:
                 zeka_degerlendir(x)
     threading.Thread(target=hizli_guncelleme, daemon=True).start()
-    for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM", "X"):
+    for k in ("WHATSAPP", "FACEBOOK", "INSTAGRAM", "X", "LINKEDIN", "FBGRUP"):
         ajan_durum[k] = {"durum": "BEKLEMEDE", "sorgu": "Tarayıcıda sayfa açılınca izler", "kaynak": "", "sayac": 0, "bulunan": 0}
     threading.Thread(target=grup_bulucu, daemon=True).start()
     if "--tarayici-yok" not in sys.argv:
