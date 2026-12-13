@@ -12,7 +12,8 @@ WEB = os.path.join(RES, "web")
 AYAR_F = os.path.join(BASE, "ayarlar.json")
 BULUNAN_F = os.path.join(BASE, "bulunanlar.json")
 PORT = 8765
-SURUM = 33
+SUNUCU = os.name != "nt" and not os.environ.get("DISPLAY")  # ekransiz Linux sunucu
+SURUM = 34
 
 VARSAYILAN_AYAR = {
     "uzak_erisim": True,
@@ -1133,7 +1134,7 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(veri)
 
     def uzaktan_mi(self):
-        return bool(self.headers.get("Cf-Connecting-Ip") or self.headers.get("Cf-Ray"))
+        return bool(self.headers.get("Cf-Connecting-Ip") or self.headers.get("Cf-Ray")) or self.client_address[0] not in ("127.0.0.1", "::1")
 
     def yetkili_mi(self):
         if not self.uzaktan_mi():
@@ -1165,7 +1166,7 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
                 yeni = [o for o in olaylar if o["t"] > son]
                 return self.gonder(200, {"ajanlar": [dict(a, **ajan_durum[a["id"]]) for a in TUM_AJANLAR],
                                          "olaylar": yeni, "istatistik": istatistik, "aktif": calisiyor["aktif"],
-                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "kurumsal_sayi": sum(1 for f in kurumsal if f.get("durum") == "yeni"), "uzak": dict(uzak, sifre=AYAR.get("uzak_sifre") if not self.uzaktan_mi() else "", kanal=AYAR.get("link_kanali") if not self.uzaktan_mi() else ""), "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
+                                         "bulunan_sayi": len(bulunanlar), "surum": SURUM, "sunucu": SUNUCU, "kurumsal_sayi": sum(1 for f in kurumsal if f.get("durum") == "yeni"), "uzak": dict(uzak, sifre=AYAR.get("uzak_sifre") if not self.uzaktan_mi() else "", kanal=AYAR.get("link_kanali") if not self.uzaktan_mi() else ""), "zeka_ogrenme": {"n_iyi": zeka_model["n_iyi"], "n_kotu": zeka_model["n_kotu"]},
                                          "kaynaklar": {k: {"basari": v["basari"], "acik": time.time() >= v["kapali_kadar"]} for k, v in kaynak_saglik.items()}, "okunmamis": sum(1 for x in bulunanlar if not x["okundu"] and not x.get("yoksay")),
                                          "ayar": dict(AYAR, claude_api_anahtari=("••••" + AYAR.get("claude_api_anahtari", "")[-4:]) if AYAR.get("claude_api_anahtari") else "")})
         if p.path == "/api/katil_sirasi":
@@ -1190,6 +1191,11 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
         if p.path == "/api/sohbet_durum":
             h, c = ollama_hazir()
             return self.gonder(200, dict(sohbet_durum, yerel_hazir=h, ollama_calisiyor=c, claude=bool(AYAR.get("claude_api_anahtari")), model=sohbet_modeli()))
+        if p.path == "/api/tb/ekran":
+            png = uzak_komut("ekran", s=urllib.parse.parse_qs(p.query).get("s", ["whatsapp"])[0])
+            if not png:
+                return self.gonder(503, b"", "image/jpeg")
+            return self.gonder(200, png, "image/jpeg")
         if p.path == "/api/gruplar":
             with durum_kilit:
                 return self.gonder(200, gruplar)
@@ -1297,6 +1303,8 @@ button{margin-top:14px;width:100%;padding:12px;border:0;border-radius:6px;backgr
             if not sohbet_durum["kurulum"] or sohbet_durum["kurulum"].startswith(("hata", "kurulamadı")):
                 sohbet_durum["kurulum"] = "başlıyor"
                 threading.Thread(target=ollama_kur, daemon=True).start()
+        elif self.path == "/api/tb/islem":
+            uzak_komut(veri.get("tip", ""), **{k: v for k, v in veri.items() if k != "tip"})
         elif self.path == "/api/sil":
             with durum_kilit:
                 silinen = [x for x in bulunanlar if x["id"] == veri.get("id")]
@@ -1397,10 +1405,16 @@ def gozcu_tarayici():
         for kanal in ("chrome", "msedge", None):
             try:
                 pw = sync_playwright().start()
-                ctx = pw.chromium.launch_persistent_context(
-                    profil, channel=kanal, headless=False, no_viewport=True,
-                    args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
-                    ignore_default_args=["--enable-automation"])
+                if SUNUCU:
+                    ctx = pw.chromium.launch_persistent_context(
+                        profil, headless=True, viewport={"width": 1280, "height": 800}, locale="tr-TR",
+                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                        args=["--disable-blink-features=AutomationControlled", "--no-sandbox"], ignore_default_args=["--enable-automation"])
+                else:
+                    ctx = pw.chromium.launch_persistent_context(
+                        profil, channel=kanal, headless=False, no_viewport=True,
+                        args=["--start-maximized", "--disable-blink-features=AutomationControlled"],
+                        ignore_default_args=["--enable-automation"])
                 break
             except Exception as e:
                 try:
@@ -1435,7 +1449,14 @@ def gozcu_tarayici():
             except Exception:
                 pass
     wa.bring_to_front()
-    olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)")
+    uzak_sayfa["whatsapp"], uzak_sayfa["facebook"] = wa, fb
+    for p_ in ctx.pages:
+        if "x.com" in p_.url:
+            uzak_sayfa["x"] = p_
+        elif "linkedin" in p_.url:
+            uzak_sayfa["linkedin"] = p_
+    olay("SISTEM", "bilgi", "WhatsApp/Facebook penceresi açıldı (ilk seferde QR okutup giriş yapın)" +
+         (" — sunucuda: 📱 BAĞLANTILAR düğmesinden" if SUNUCU else ""))
     fb_kaydir = 0
     GRUP_ARA = ["otomasyon", "PLC", "SCADA", "elektrik otomasyon", "epoksi zemin", "zemin kaplama", "elektrikçiler",
                 "fabrika", "sanayiciler", "OSB", "insan kaynakları", "akıllı ev", "güneş enerjisi GES", "yazılım",
@@ -1477,7 +1498,9 @@ def gozcu_tarayici():
             tarayici_kapandi.set()
             return
         try:
-            wa.wait_for_timeout(5000)
+            for _ in range(10):   # 5 sn; bu arada uzaktan goruntu/tiklama isteklerini isle
+                uzak_komut_isle(ctx)
+                wa.wait_for_timeout(500)
         except Exception:
             # pencere kapandiysa yeniden ac
             try:
@@ -1653,6 +1676,10 @@ def guvenli_yeniden_baslat():
             subprocess.run(["taskkill", "/f", "/im", "cloudflared.exe"], timeout=10, creationflags=0x08000000)
         except Exception:
             pass
+    else:
+        subprocess.run(["pkill", "-f", "cloudflared tunnel"], timeout=10)
+        time.sleep(1)
+        os._exit(3)  # systemd yeniden baslatir, baslat.py yeni surumu yukler
     time.sleep(1)
     try:
         flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
@@ -1664,9 +1691,54 @@ def guvenli_yeniden_baslat():
     os._exit(0)
 
 
+# ---- Sunucuda gorunmez tarayiciyi uzaktan gorme/kullanma (QR okutma, giris) ----
+uzak_sayfa = {}
+_uzak_kuyruk = []
+
+
+def uzak_komut(tip, **k):
+    olay_ = threading.Event()
+    kayit = {"tip": tip, "k": k, "ev": olay_, "sonuc": None}
+    _uzak_kuyruk.append(kayit)
+    olay_.wait(15)
+    return kayit["sonuc"]
+
+
+def uzak_komut_isle(ctx):
+    while _uzak_kuyruk:
+        c = _uzak_kuyruk.pop(0)
+        try:
+            ad, k = c["k"].get("s", "whatsapp"), c["k"]
+            sayfa = uzak_sayfa.get(ad)
+            if (sayfa is None or sayfa.is_closed()) and c["tip"] != "liste":
+                sayfa = ctx.new_page()
+                sayfa.goto({"whatsapp": "https://web.whatsapp.com", "facebook": "https://www.facebook.com/",
+                            "x": "https://x.com/login", "linkedin": "https://www.linkedin.com/login"}.get(ad, "about:blank"))
+                uzak_sayfa[ad] = sayfa
+            if c["tip"] == "ekran":
+                c["sonuc"] = sayfa.screenshot(type="jpeg", quality=60)
+            elif c["tip"] == "tikla":
+                sayfa.mouse.click(float(k["x"]), float(k["y"]))
+            elif c["tip"] == "yaz":
+                sayfa.keyboard.type(str(k.get("metin", "")), delay=30)
+            elif c["tip"] == "tus":
+                sayfa.keyboard.press(str(k.get("tus", "Enter")))
+            elif c["tip"] == "kaydir":
+                sayfa.mouse.wheel(0, float(k.get("dy", 600)))
+            elif c["tip"] == "git":
+                sayfa.goto(str(k.get("url")), wait_until="domcontentloaded")
+            elif c["tip"] == "yenile":
+                sayfa.reload(wait_until="domcontentloaded")
+        except Exception as e:
+            c["sonuc"] = None
+            olay("SISTEM", "hata", "Uzaktan tarayıcı: %s" % str(e)[:60])
+        c["ev"].set()
+
+
 def eski_tarayicilari_kapat(profil):
-    """Onceki surumden kalan, ayni profili kilitleyen Chrome'lari kapatir (Windows)."""
+    """Onceki surumden kalan, ayni profili kilitleyen tarayicilari kapatir."""
     if os.name != "nt":
+        subprocess.run(["pkill", "-f", "tarayici_profili"], timeout=10)
         return
     try:
         komut = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' or Name='msedge.exe'\" | "
@@ -1698,23 +1770,25 @@ def link_yayinla(link):
 
 
 def uzak_erisim_dongu():
-    if os.name != "nt" or not AYAR.get("uzak_erisim", True):
+    if not AYAR.get("uzak_erisim", True):
         return
-    exe = os.path.join(BASE, "cloudflared.exe")
+    exe = os.path.join(BASE, "cloudflared.exe" if os.name == "nt" else "cloudflared")
     while True:
         try:
             if not os.path.isfile(exe):
                 uzak["durum"] = "tünel aracı indiriliyor"
                 olay("SISTEM", "bilgi", "Canlı link için tünel aracı indiriliyor (bir kerelik)...")
-                req = urllib.request.Request(CF_URL, headers={"User-Agent": "Mozilla/5.0"})
+                req = urllib.request.Request(CF_URL if os.name == "nt" else CF_URL.replace("windows-amd64.exe", "linux-amd64"), headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=120) as yan, open(exe + ".tmp", "wb") as h:
                     shutil.copyfileobj(yan, h)
                 os.replace(exe + ".tmp", exe)
+                if os.name != "nt":
+                    os.chmod(exe, 0o755)
             uzak["durum"] = "bağlanıyor"
             pr = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:%d" % PORT],
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x08000000, cwd=BASE)
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=BASE, **({"creationflags": 0x08000000} if os.name == "nt" else {}))
             for satir in iter(pr.stdout.readline, b""):
-                m = re.search(rb"https://[a-z0-9-]+\.trycloudflare\.com", satir)
+                m = re.search(rb"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com", satir)
                 if m and not uzak["link"]:
                     uzak["link"] = m.group(0).decode()
                     uzak["durum"] = "açık"
@@ -1771,6 +1845,9 @@ def ollama_kur():
     """Ollama'yi kurar ve Turkce modeli indirir (bir kerelik)."""
     try:
         model_var, calisiyor_mu = ollama_hazir()
+        if not calisiyor_mu and os.name != "nt":
+            sohbet_durum["kurulum"] = "Ollama sunucuda kurulu değil (kurulum betiği kurar)"
+            return
         if not calisiyor_mu:
             sohbet_durum["kurulum"] = "Ollama indiriliyor..."
             kur = os.path.join(BASE, "OllamaSetup.exe")
@@ -1931,7 +2008,7 @@ def hizli_guncelleme():
                     os.replace(os.path.join(klasor, ad + ".yeni"), os.path.join(klasor, ad))
                 with open(os.path.join(klasor, "surum.json"), "w", encoding="utf-8") as h:
                     json.dump(uzak, h, ensure_ascii=False)
-                if getattr(sys, "frozen", False):
+                if getattr(sys, "frozen", False) or os.name != "nt":
                     guvenli_yeniden_baslat()
             elif not getattr(hizli_guncelleme, "ok", False):
                 hizli_guncelleme.ok = True
@@ -2130,12 +2207,12 @@ def main():
     olay("SISTEM", "bilgi", "TITANTEK Ajan Merkezi başlatıldı — %d ajan göreve çıkıyor" % len(AJANLAR))
     for _ in range(30):   # guncelleme sonrasi eski surum kapanana kadar bekle
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+            srv = ThreadingHTTPServer(("0.0.0.0" if SUNUCU else "127.0.0.1", PORT), H)
             break
         except OSError:
             time.sleep(1)
     olay("SISTEM", "bilgi", "Sürüm %d çalışıyor" % SURUM)
-    if "--pencere-yok" not in sys.argv and "--guncelleme-sonrasi" not in sys.argv:
+    if not SUNUCU and "--pencere-yok" not in sys.argv and "--guncelleme-sonrasi" not in sys.argv:
         threading.Timer(1.0, pencere_ac, args=("http://127.0.0.1:%d/" % PORT,)).start()
     print("TITANTEK Ajan Merkezi calisiyor: http://127.0.0.1:%d  (kapatmak icin bu pencereyi kapatin)" % PORT)
     srv.serve_forever()
